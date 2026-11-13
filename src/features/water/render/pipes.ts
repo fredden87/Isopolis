@@ -1,15 +1,15 @@
 /** Underground pipes with joints, drawn in the underground view. SPEC 10. */
 import type { ClientCore } from '@core/client';
-import type { ChunkContext, V3 } from '@core/render';
+import { WATERWORKS, type ChunkContext, type V3 } from '@core/render';
 import type { BufferGeometry } from 'three';
 import { WATER_LAYERS } from '../contracts';
 import { beam } from './shapes';
 
 const DEPTH = 0.32;
-const WET = 0x3fa9f5;
-const DRY = 0x7c8a96;
-const JOINT_WET = 0x2a7fc0;
-const JOINT_DRY = 0x5d6873;
+const WET = WATERWORKS.pipes.wet;
+const DRY = WATERWORKS.pipes.dry;
+const JOINT_WET = WATERWORKS.pipes.jointWet;
+const JOINT_DRY = WATERWORKS.pipes.jointDry;
 
 function buildPipes(ctx: ChunkContext): BufferGeometry | null {
   const w = ctx.world;
@@ -54,7 +54,7 @@ function buildPipes(ctx: ChunkContext): BufferGeometry | null {
       }
       // Joint collar (bigger at junctions).
       const s = links > 2 ? 0.2 : 0.15;
-      g.boxC(c[0], c[1] - s / 2, c[2], s, s, s, wet ? JOINT_WET : JOINT_DRY, { glow: wet ? 0x0b3a66 : 0 });
+      g.boxC(c[0], c[1] - s / 2, c[2], s, s, s, wet ? JOINT_WET : JOINT_DRY, { glow: wet ? WATERWORKS.pipes.jointGlow : 0 });
     }
   }
   return g.isEmpty ? null : g.build();

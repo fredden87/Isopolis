@@ -7,7 +7,7 @@ import { Group, Mesh, type BufferGeometry, type Material } from 'three';
 import type { CellsChanged, ClientWorld } from '../client/clientWorld';
 import { CHUNK, chunkCount } from '../grid/grid';
 import { HEIGHT_STEP } from './constants';
-import { GeoBuilder, type V3 } from './geo';
+import { GeoBuilder, type GeoBuilderOptions, type V3 } from './geo';
 
 export type RenderPass = 'surface' | 'underground';
 
@@ -21,8 +21,11 @@ export interface ChunkContext {
   y0: number;
   x1: number;
   y1: number;
-  /** A fresh geometry builder. */
-  geo(): GeoBuilder;
+  /**
+   * A fresh geometry builder for chunk geometry (see CHUNK_GEO); `opts` overrides those
+   * defaults, e.g. `{ autoSurface: true }` for a layer whose parts should be outlined.
+   */
+  geo(opts?: GeoBuilderOptions): GeoBuilder;
   /** World Y of a tile corner. */
   cornerY(cornerX: number, cornerY: number): number;
   /** World Y of the centre of a tile (average of its corners). */
@@ -170,10 +173,9 @@ export class ChunkManager {
         const ci = cells[k]!;
         const cx = ci % s1;
         const cy = (ci / s1) | 0;
-        this.markTile(list, cx, cy);
-        this.markTile(list, cx - 1, cy);
-        this.markTile(list, cx, cy - 1);
-        this.markTile(list, cx - 1, cy - 1);
+        // The four tiles around the corner, plus one more ring: the baked terrain occlusion of a
+        // corner reads heights up to two corners away, also across a chunk border.
+        for (let dy = -2; dy <= 1; dy++) for (let dx = -2; dx <= 1; dx++) this.markTile(list, cx + dx, cy + dy);
       }
       return;
     }
@@ -249,6 +251,15 @@ export class ChunkManager {
   }
 }
 
+/**
+ * Builder defaults for chunk layers. They are built in world coordinates, so there is no
+ * ground plane at a fixed Y; they are rebuilt while playing within a few milliseconds per
+ * frame, so only the cheap per-part (`local`) occlusion is baked. No automatic outline
+ * surfaces (raw terrain-following quads stay at id 0 and roads never get id edges) and no
+ * automatic roof rims (no extra triangles on layers with thousands of small boxes).
+ */
+export const CHUNK_GEO: Readonly<GeoBuilderOptions> = { ground: null, bake: 'local', autoSurface: false, autoRim: false };
+
 export function makeContext(world: ClientWorld, cx: number, cy: number): ChunkContext {
   const size = world.size;
   const x0 = cx * CHUNK;
@@ -262,7 +273,7 @@ export function makeContext(world: ClientWorld, cx: number, cy: number): ChunkCo
     y0,
     x1: Math.min(size, x0 + CHUNK),
     y1: Math.min(size, y0 + CHUNK),
-    geo: () => new GeoBuilder(),
+    geo: (opts) => new GeoBuilder(opts ? { ...CHUNK_GEO, ...opts } : CHUNK_GEO),
     cornerY,
     tileY: (x, y) => (cornerY(x, y) + cornerY(x + 1, y) + cornerY(x, y + 1) + cornerY(x + 1, y + 1)) / 4,
     tileQuad: (g, x, y, color, lift = 0.01, inset = 0, glow = 0) => {

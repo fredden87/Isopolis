@@ -8,9 +8,11 @@
  *   &flat             completely flat test map
  *   &local            run the simulation on the main thread instead of a worker
  *   &quality=low|medium|high
+ *   &shading=standard PBR shading experiment (docs/GRAPHICS_PLAN.md step 3.4c); default is lambert
  *   ?demo             load the demo city at start-up
  */
 import { ClientCore } from '@core/client';
+import { setCityShading } from '@core/render';
 import { CoreCommands } from '@core/sim';
 import { localConnection, workerConnection, type SimConnection } from '@core/worker';
 import { loadDemoCity } from '@features/demo-city/client';
@@ -39,6 +41,8 @@ async function main(): Promise<void> {
     conn = workerConnection(new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' }));
   }
 
+  // City materials are created while the client is built, so the shading model is chosen first.
+  if (params.get('shading') === 'standard') setCityShading('standard');
   const autostart = params.has('autostart');
   const demo = params.has('demo');
   const client = new ClientCore(conn, root, { skipIntro: autostart || demo });

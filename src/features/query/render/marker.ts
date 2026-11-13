@@ -1,6 +1,6 @@
 /** Pulsing frame around the inspected tile or building, drawn on top of the scene. */
 import type { ClientCore } from '@core/client';
-import { GeoBuilder, HEIGHT_STEP } from '@core/render';
+import { CHUNK_GEO, GeoBuilder, HEIGHT_STEP, MARKERS } from '@core/render';
 import { BufferGeometry, Mesh, MeshBasicMaterial } from 'three';
 
 export interface InspectMarker {
@@ -29,11 +29,12 @@ export function createMarker(client: ClientCore): InspectMarker {
     const y0 = s ? s.y : world.yOf(current);
     const w = s ? s.w : 1;
     const d = s ? s.h : 1;
-    const g = new GeoBuilder();
+    // World coordinates: no ground plane at Y = 0 and no outline surfaces.
+    const g = new GeoBuilder(CHUNK_GEO);
     const t = 0.06;
     const lift = 0.05;
     const yAt = (cx: number, cy: number): number => world.cornerH(cx, cy) * HEIGHT_STEP + lift;
-    const color = 0xffe066;
+    const color = MARKERS.query;
     // One edge segment per tile side so the frame follows the slopes.
     for (let k = 0; k < w; k++) {
       for (const cy of [y0, y0 + d]) {

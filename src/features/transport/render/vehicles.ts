@@ -6,13 +6,13 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { ClientCore, ClientWorld } from '@core/client';
 import type { Quality } from '@core/client';
 import { S_CONSTRUCTING } from '@core/grid';
-import { GeoBuilder, shade, type InstancePool } from '@core/render';
+import { GLOW, GeoBuilder, MATERIAL, VEHICLES, shade, type InstancePool } from '@core/render';
 import { hash01 } from '@core/tick';
 import { TRANSPORT_DEFS, TRANSPORT_LAYERS, TRANSPORT_TUNNEL_LAYER } from '../contracts';
 import { layerData } from '../rules';
 import { bridgeDeck, connections, DX, DZ, NET_CROSSING, NET_HIGHWAY, NET_NONE, NET_RAIL, netAt, OPPOSITE, type BridgeInfo } from './shape';
 
-const CAR_COLORS = [0xc0392b, 0x2e6fb7, 0xe8e4da, 0x3d3f44, 0x2f8f5b, 0xd8a531];
+const CAR_COLORS = VEHICLES.cars;
 const CAPS: Record<Quality, { cars: number; buses: number; trains: number }> = {
   low: { cars: 40, buses: 1, trains: 2 },
   medium: { cars: 150, buses: 2, trains: 6 },
@@ -23,32 +23,32 @@ function carGeometry(color: number): ReturnType<GeoBuilder['build']> {
   const g = new GeoBuilder();
   g.box(-0.13, 0.015, -0.06, 0.26, 0.065, 0.12, color);
   g.box(-0.065, 0.08, -0.052, 0.14, 0.05, 0.104, shade(color, 0.92));
-  g.box(-0.06, 0.085, -0.055, 0.13, 0.035, 0.11, 0x26303b);
+  g.box(-0.06, 0.085, -0.055, 0.13, 0.035, 0.11, MATERIAL.glassDark);
   for (const z of [-0.042, 0.022]) {
-    g.box(0.128, 0.035, z, 0.006, 0.02, 0.02, 0xfff3cf, { glow: 0xfff0c0 });
-    g.box(-0.134, 0.035, z, 0.006, 0.02, 0.02, 0x9a1d12, { glow: 0xff2a10 });
+    g.box(0.128, 0.035, z, 0.006, 0.02, 0.02, VEHICLES.headlight, { glow: GLOW.pale });
+    g.box(-0.134, 0.035, z, 0.006, 0.02, 0.02, VEHICLES.tailLight, { glow: GLOW.red });
   }
   return g.build();
 }
 
 function busGeometry(): ReturnType<GeoBuilder['build']> {
   const g = new GeoBuilder();
-  g.box(-0.22, 0.02, -0.07, 0.44, 0.15, 0.14, 0xe2a93b, { top: 0xf2f0ea });
-  g.box(-0.2, 0.09, -0.072, 0.4, 0.05, 0.144, 0x2a3644, { glow: 0xffe7a8 });
-  g.box(0.218, 0.04, -0.05, 0.006, 0.025, 0.1, 0xfff3cf, { glow: 0xfff0c0 });
+  g.box(-0.22, 0.02, -0.07, 0.44, 0.15, 0.14, VEHICLES.bus, { top: MATERIAL.white });
+  g.box(-0.2, 0.09, -0.072, 0.4, 0.05, 0.144, MATERIAL.glassDark, { glow: GLOW.warm });
+  g.box(0.218, 0.04, -0.05, 0.006, 0.025, 0.1, VEHICLES.headlight, { glow: GLOW.pale });
   return g.build();
 }
 
 function trainGeometry(cab: boolean): ReturnType<GeoBuilder['build']> {
   const g = new GeoBuilder();
-  const body = cab ? 0x2f5d8c : 0x8a3b32;
+  const body = cab ? VEHICLES.trainCab : VEHICLES.trainCar;
   g.box(-0.23, 0.05, -0.085, 0.46, 0.17, 0.17, body, { top: shade(body, 0.8) });
-  g.box(-0.21, 0.13, -0.088, 0.42, 0.05, 0.176, 0x283340, { glow: 0xffe6a0 });
-  g.box(-0.2, 0.02, -0.06, 0.4, 0.03, 0.12, 0x2b2b2b);
+  g.box(-0.21, 0.13, -0.088, 0.42, 0.05, 0.176, MATERIAL.glassDark, { glow: GLOW.warm });
+  g.box(-0.2, 0.02, -0.06, 0.4, 0.03, 0.12, MATERIAL.black);
   if (cab) {
-    g.box(0.228, 0.08, -0.05, 0.006, 0.03, 0.1, 0xfff3cf, { glow: 0xfff0c0 });
-    g.box(-0.234, 0.08, -0.05, 0.006, 0.03, 0.1, 0xfff3cf, { glow: 0xfff0c0 });
-    g.box(-0.08, 0.22, -0.04, 0.16, 0.02, 0.08, 0x4b4f55);
+    g.box(0.228, 0.08, -0.05, 0.006, 0.03, 0.1, VEHICLES.headlight, { glow: GLOW.pale });
+    g.box(-0.234, 0.08, -0.05, 0.006, 0.03, 0.1, VEHICLES.headlight, { glow: GLOW.pale });
+    g.box(-0.08, 0.22, -0.04, 0.16, 0.02, 0.08, MATERIAL.iron);
   }
   return g.build();
 }

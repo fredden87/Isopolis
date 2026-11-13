@@ -4,7 +4,7 @@
  * tunnel portals (surface pass); subway tubes, bores and stations (underground pass).
  */
 import type { ClientCore, ClientWorld } from '@core/client';
-import { HEIGHT_STEP, shade, type ChunkContext, type GeoBuilder } from '@core/render';
+import { GLOW, HEIGHT_STEP, MATERIAL, SIGNAL, TRANSPORT, shade, type ChunkContext, type GeoBuilder } from '@core/render';
 import { hash01 } from '@core/tick';
 import { tunnelAlongY, tunnelNet, TUNNEL_RAIL } from '../config';
 import { TRANSPORT_DEFS, TRANSPORT_LAYERS, TRANSPORT_TUNNEL_LAYER } from '../contracts';
@@ -27,22 +27,22 @@ import {
   type Sampler,
 } from './shape';
 
-const ASPHALT = 0x4f5258;
-const HW_ASPHALT = 0x43464c;
-const SIDEWALK = 0xb9b4a8;
-const CURB = 0x9a958a;
-const LINE = 0xf1e5bd;
-const WHITE = 0xeeeee8;
-const MEDIAN = 0xcbc6ba;
-const BALLAST = 0x8b7f6f;
-const SLEEPER = 0x5b4534;
-const STEEL = 0xa8aeb6;
-const POLE = 0x6c7077;
-const LAMP = 0xf4eedb;
-const LAMP_GLOW = 0xffd88a;
-const POOL_GLOW = 0x3c2e1a;
-const CONCRETE = 0xaaa59b;
-const DARK = 0x17191c;
+const ASPHALT = TRANSPORT.asphalt;
+const HW_ASPHALT = TRANSPORT.highway;
+const SIDEWALK = TRANSPORT.sidewalk;
+const CURB = TRANSPORT.curb;
+const LINE = TRANSPORT.line;
+const WHITE = TRANSPORT.marking;
+const MEDIAN = TRANSPORT.median;
+const BALLAST = TRANSPORT.ballast;
+const SLEEPER = TRANSPORT.sleeper;
+const STEEL = TRANSPORT.rail;
+const POLE = TRANSPORT.pole;
+const LAMP = GLOW.lens;
+const LAMP_GLOW = GLOW.lamp;
+const POOL_GLOW = GLOW.pool;
+const CONCRETE = MATERIAL.concrete;
+const DARK = TRANSPORT.tunnel;
 
 const L_WALK = 0.012;
 const L_ROAD = 0.022;
@@ -172,7 +172,7 @@ function drawHighway(g: GeoBuilder, S: Sampler, x: number, y: number, mask: numb
   for (let d = 0; d < 4; d++) {
     if (mask & (1 << d)) continue;
     const [u0, v0, u1, v1] = arm(d, 0, 1, 0.44, 0.5);
-    rectOn(g, S, x, y, u0, v0, u1, v1, L_ROAD + 0.002, 0x8b8b86);
+    rectOn(g, S, x, y, u0, v0, u1, v1, L_ROAD + 0.002, TRANSPORT.shoulder);
     const [a0, b0, a1, b1] = arm(d, 0.04, 0.96, 0.415, 0.43);
     rectOn(g, S, x, y, a0, b0, a1, b1, L_MARK, WHITE);
   }
@@ -241,8 +241,8 @@ function drawCrossing(g: GeoBuilder, S: Sampler, x: number, y: number, roadMask:
   drawRoad(g, S, x, y, roadAlongX ? 10 : 5, false, -1, false);
   // Rails flush with the asphalt.
   for (const r of [0.37, 0.63]) {
-    if (roadAlongX) rectOn(g, S, x, y, r - 0.016, 0, r + 0.016, 1, L_MARK, 0x6f747b);
-    else rectOn(g, S, x, y, 0, r - 0.016, 1, r + 0.016, L_MARK, 0x6f747b);
+    if (roadAlongX) rectOn(g, S, x, y, r - 0.016, 0, r + 0.016, 1, L_MARK, TRANSPORT.crossingBar);
+    else rectOn(g, S, x, y, 0, r - 0.016, 1, r + 0.016, L_MARK, TRANSPORT.crossingBar);
   }
   // Barrier posts with warning lamps on two corners.
   const posts: Array<[number, number]> = roadAlongX
@@ -256,9 +256,9 @@ function drawCrossing(g: GeoBuilder, S: Sampler, x: number, y: number, roadMask:
       ];
   for (const [u, v] of posts) {
     const base = S(u, v) + L_WALK;
-    g.box(x + u - 0.02, base, y + v - 0.02, 0.04, 0.24, 0.04, 0xf2f2ee);
-    g.box(x + u - 0.022, base + 0.08, y + v - 0.022, 0.044, 0.04, 0.044, 0xc8372d);
-    g.box(x + u - 0.03, base + 0.24, y + v - 0.03, 0.06, 0.04, 0.06, 0xd9442f, { glow: 0xff3a22 });
+    g.box(x + u - 0.02, base, y + v - 0.02, 0.04, 0.24, 0.04, MATERIAL.white);
+    g.box(x + u - 0.022, base + 0.08, y + v - 0.022, 0.044, 0.04, 0.044, TRANSPORT.gateBand);
+    g.box(x + u - 0.03, base + 0.24, y + v - 0.03, 0.06, 0.04, 0.06, TRANSPORT.gateLamp, { glow: GLOW.red });
   }
 }
 
@@ -271,7 +271,7 @@ function drawBridge(g: GeoBuilder, world: ClientWorld, info: BridgeInfo, x: numb
   const len = info.span.length;
   const top = info.y;
   const bed = (world.waterLevel.data[i] ?? 0) * HEIGHT_STEP - 0.9;
-  const deckColor = info.type === 1 ? 0xb0aba1 : 0x8f959c;
+  const deckColor = info.type === 1 ? TRANSPORT.deckStone : TRANSPORT.deckSteel;
   // Box in tile-local coordinates where `a` runs along the bridge and `c` across it.
   const box = (a0: number, a1: number, c0: number, c1: number, y0: number, y1: number, color: number, glow = 0): void => {
     if (along === 'x') g.box(x + a0, y0, y + c0, a1 - a0, y1 - y0, c1 - c0, color, glow ? { glow } : {});
@@ -291,12 +291,12 @@ function drawBridge(g: GeoBuilder, world: ClientWorld, info: BridgeInfo, x: numb
   if (info.type === 1) {
     // Causeway: a pier under every tile and low parapets.
     box(0.38, 0.62, 0.12, 0.88, bed, top - 0.13, CONCRETE);
-    box(0, 1, 0.02, 0.06, top, top + 0.07, 0xc9c4b9);
-    box(0, 1, 0.94, 0.98, top, top + 0.07, 0xc9c4b9);
+    box(0, 1, 0.02, 0.06, top, top + 0.07, MATERIAL.concreteLight);
+    box(0, 1, 0.94, 0.98, top, top + 0.07, MATERIAL.concreteLight);
     return;
   }
   if (info.type === 2 || info.type === 0) {
-    const steel = info.type === 2 ? 0x3e6f6b : 0x6a5a52;
+    const steel = info.type === 2 ? TRANSPORT.girderGreen : TRANSPORT.girderBrown;
     const hgt = info.type === 2 ? 0.42 : 0.34;
     if (k === 0 || k === len - 1 || k % 4 === 2) box(0.35, 0.65, 0.1, 0.9, bed, top - 0.13, CONCRETE);
     for (const c of [0.05, 0.95]) {
@@ -311,7 +311,7 @@ function drawBridge(g: GeoBuilder, world: ClientWorld, info: BridgeInfo, x: numb
     return;
   }
   // Suspension: two towers and sagging cables.
-  const red = 0xb5473a;
+  const red = TRANSPORT.towerRed;
   const t1 = Math.round((len - 1) / 4);
   const t2 = Math.round((3 * (len - 1)) / 4);
   const towerH = 1.7;
@@ -328,13 +328,13 @@ function drawBridge(g: GeoBuilder, world: ClientWorld, info: BridgeInfo, x: numb
     for (const c of [0.03, 0.97]) box(0.4, 0.6, c - 0.06, c + 0.06, top - 0.13, top + towerH, red);
     box(0.42, 0.58, 0.0, 1.0, top + 1.0, top + 1.1, red);
     box(0.42, 0.58, 0.0, 1.0, top + towerH - 0.1, top + towerH, red);
-    for (const c of [0.03, 0.97]) box(0.46, 0.54, c - 0.03, c + 0.03, top + towerH, top + towerH + 0.05, 0xff5a40, 0xff2a10);
+    for (const c of [0.03, 0.97]) box(0.46, 0.54, c - 0.03, c + 0.03, top + towerH, top + towerH + 0.05, SIGNAL.redBright, GLOW.red);
   }
   for (const c of [0.03, 0.97]) {
-    strip(0, cable(k), 1, cable(k + 1), c, 0.03, 0xd8d2c6);
+    strip(0, cable(k), 1, cable(k + 1), c, 0.03, TRANSPORT.cable);
     const h = cable(k + 0.5);
-    if (h > top + 0.1) box(0.49, 0.51, c - 0.008, c + 0.008, top, h, 0xd8d2c6);
-    box(0, 1, c - 0.012, c + 0.012, top, top + 0.06, 0xd8d2c6);
+    if (h > top + 0.1) box(0.49, 0.51, c - 0.008, c + 0.008, top, h, TRANSPORT.cable);
+    box(0, 1, c - 0.012, c + 0.012, top, top + 0.06, TRANSPORT.cable);
   }
 }
 
@@ -343,7 +343,7 @@ function drawPortal(g: GeoBuilder, S: Sampler, x: number, y: number, d: number, 
   const ground = Math.min(S(0.5, 0.5), S(d === 1 ? 1 : d === 3 ? 0 : 0.5, d === 0 ? 0 : d === 2 ? 1 : 0.5));
   const h = Math.max(0.6, hill - ground + 0.12);
   const open = 0.42;
-  const color = 0xb3ab9c;
+  const color = TRANSPORT.portal;
   const t = 0.16;
   const w0 = rail ? 0.25 : 0.18;
   const w1 = rail ? 0.75 : 0.82;
@@ -431,23 +431,23 @@ function buildUnderground(ctx: ChunkContext): ReturnType<GeoBuilder['build']> | 
           const yy = y + DZ[d]!;
           if (world.inBounds(xx, yy) && sub[yy * size + xx]) mask |= 1 << d;
         }
-        const tube = 0x5f7b9e;
+        const tube = TRANSPORT.subway.tube;
         g.box(x + 0.33, base, y + 0.33, 0.34, 0.3, 0.34, tube);
-        g.box(x + 0.44, base + 0.3, y + 0.44, 0.12, 0.02, 0.12, 0x9fd6ff, { glow: 0x7fc8ff });
+        g.box(x + 0.44, base + 0.3, y + 0.44, 0.12, 0.02, 0.12, TRANSPORT.subway.light, { glow: TRANSPORT.subway.lightGlow });
         for (let d = 0; d < 4; d++) {
           if (!(mask & (1 << d))) continue;
           const [u0, v0, u1, v1] = arm(d, 0.33, 0.67, 0.17, 0.5);
           g.box(x + u0, base, y + v0, u1 - u0, 0.3, v1 - v0, tube);
           const [a0, b0, a1, b1] = arm(d, 0.47, 0.53, 0.17, 0.5);
-          g.box(x + a0, base + 0.3, y + b0, a1 - a0, 0.02, b1 - b0, 0x9fd6ff, { glow: 0x7fc8ff });
+          g.box(x + a0, base + 0.3, y + b0, a1 - a0, 0.02, b1 - b0, TRANSPORT.subway.light, { glow: TRANSPORT.subway.lightGlow });
         }
         const s = world.structureAt(i);
         if (s && (s.key === TRANSPORT_DEFS.subwayStation || s.key === TRANSPORT_DEFS.junction)) {
           const junction = s.key === TRANSPORT_DEFS.junction;
-          g.box(x + 0.08, base - 0.04, y + 0.08, 0.84, 0.36, 0.84, junction ? 0x8c6d4f : 0xd2b768);
-          g.box(x + 0.15, base + 0.32, y + 0.15, 0.7, 0.05, 0.7, 0xfff1b8, { glow: 0xffd77a });
+          g.box(x + 0.08, base - 0.04, y + 0.08, 0.84, 0.36, 0.84, junction ? TRANSPORT.subway.junction : TRANSPORT.subway.entrance);
+          g.box(x + 0.15, base + 0.32, y + 0.15, 0.7, 0.05, 0.7, TRANSPORT.subway.roofLight, { glow: TRANSPORT.subway.roofGlow });
           const surface = world.tileMinH(i) * HEIGHT_STEP;
-          g.box(x + 0.42, base + 0.36, y + 0.42, 0.16, surface - base - 0.36, 0.16, 0x9c8d70);
+          g.box(x + 0.42, base + 0.36, y + 0.42, 0.16, surface - base - 0.36, 0.16, TRANSPORT.subway.shaft);
         }
       }
       const t = tun[i] ?? 0;
@@ -463,19 +463,19 @@ function buildUnderground(ctx: ChunkContext): ReturnType<GeoBuilder['build']> | 
         const level = world.inBounds(px, py) ? world.tileMinH(world.idx(px, py)) : world.tileMinH(i);
         const base = level * HEIGHT_STEP;
         const rail = tunnelNet(t) === TUNNEL_RAIL;
-        const wall = 0x857a6c;
+        const wall = TRANSPORT.subway.wall;
         if (alongY) {
           g.box(x + 0.12, base - 0.04, y, 0.76, 0.04, 1, wall);
           g.box(x + 0.12, base, y, 0.05, 0.45, 1, wall);
           g.box(x + 0.83, base, y, 0.05, 0.45, 1, wall);
           g.box(x + 0.2, base, y, 0.6, 0.01, 1, rail ? BALLAST : ASPHALT);
-          g.box(x + 0.45, base + 0.42, y + 0.3, 0.1, 0.03, 0.4, 0xffe6a8, { glow: 0xffc860 });
+          g.box(x + 0.45, base + 0.42, y + 0.3, 0.1, 0.03, 0.4, GLOW.warm, { glow: GLOW.sodium });
         } else {
           g.box(x, base - 0.04, y + 0.12, 1, 0.04, 0.76, wall);
           g.box(x, base, y + 0.12, 1, 0.45, 0.05, wall);
           g.box(x, base, y + 0.83, 1, 0.45, 0.05, wall);
           g.box(x, base, y + 0.2, 1, 0.01, 0.6, rail ? BALLAST : ASPHALT);
-          g.box(x + 0.3, base + 0.42, y + 0.45, 0.4, 0.03, 0.1, 0xffe6a8, { glow: 0xffc860 });
+          g.box(x + 0.3, base + 0.42, y + 0.45, 0.4, 0.03, 0.1, GLOW.warm, { glow: GLOW.sodium });
         }
       }
     }

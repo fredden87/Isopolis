@@ -18,7 +18,8 @@ function world(size = 32): ClientWorld {
 describe('GeoBuilder', () => {
   it('builds flat shaded geometry with colour and glow attributes', () => {
     const g = new GeoBuilder();
-    g.box(0, 0, 0, 1, 2, 1, 0x808080, { glow: 0xffcc66 });
+    // A plain box: no rim or contact band rows (geo.test.ts covers those).
+    g.box(0, 0, 0, 1, 2, 1, 0x808080, { glow: 0xffcc66, rim: false, ao: 0 });
     const geo = g.build();
     expect(geo.getAttribute('position').count).toBe(5 * 6);
     expect(geo.getAttribute('normal').count).toBe(30);

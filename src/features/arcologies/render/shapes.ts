@@ -1,5 +1,5 @@
 /** Procedural shape helpers for the arcologies slice models (GeoBuilder extensions). */
-import { shade, type GeoBuilder, type V3 } from '@core/render';
+import { NATURE, TREES, shade, type GeoBuilder, type V3 } from '@core/render';
 
 /** Both windings of a triangle, for thin parts seen from either side. */
 export function tri2(g: GeoBuilder, a: V3, b: V3, c: V3, color: number, glow = 0): void {
@@ -146,13 +146,13 @@ export function rotateOffset(x: number, z: number, rotation: number): [number, n
 export function tree(g: GeoBuilder, x: number, y: number, z: number, scale: number, seed: number, conifer = false): void {
   const v = ((Math.imul(seed + 1, 2654435761) >>> 0) % 1000) / 1000;
   const s = scale * (0.8 + v * 0.4);
-  g.cylinder(x, y, z, 0.025 * s, 0.14 * s, 0x6b4a2f, { segments: 5 });
+  g.cylinder(x, y, z, 0.025 * s, 0.14 * s, NATURE.trunk, { segments: 5 });
   if (conifer) {
-    const c = shade(0x2f6b3c, 0.9 + v * 0.2);
+    const c = shade(TREES.fir.dark, 0.9 + v * 0.2);
     g.cylinder(x, y + 0.08 * s, z, 0.13 * s, 0.24 * s, c, { segments: 6, rTop: 0 });
     g.cylinder(x, y + 0.2 * s, z, 0.1 * s, 0.2 * s, shade(c, 1.1), { segments: 6, rTop: 0 });
   } else {
-    const c = shade(v > 0.5 ? 0x4f8f3a : 0x5f9a42, 0.9 + v * 0.2);
+    const c = shade(v > 0.5 ? TREES.oak.dark : TREES.poplar.light, 0.9 + v * 0.2);
     g.cylinder(x, y + 0.11 * s, z, 0.12 * s, 0.12 * s, c, { segments: 6, rTop: 0.15 * s });
     g.cylinder(x, y + 0.23 * s, z, 0.15 * s, 0.1 * s, shade(c, 1.08), { segments: 6, rTop: 0.06 * s });
   }

@@ -4,7 +4,7 @@
  */
 import { BufferGeometry, Mesh } from 'three';
 import type { ClientCore } from '@core/client';
-import { GeoBuilder, HEIGHT_STEP, mixColor, shade, type ChunkContext, type Emitter } from '@core/render';
+import { CHUNK_GEO, DISASTERS, GeoBuilder, HEIGHT_STEP, mixColor, shade, type ChunkContext, type Emitter } from '@core/render';
 import { hash01 } from '@core/tick';
 import { DISASTER_LAYERS } from '../contracts';
 
@@ -26,18 +26,18 @@ function buildHazards(ctx: ChunkContext): ReturnType<GeoBuilder['build']> | null
       const q = rad[i] ?? 0;
       if (f > 0) {
         const t = f / 255;
-        ctx.tileQuad(g, x, y, mixColor(0x3a1d10, 0xff7a1c, t), 0.035, 0.02, mixColor(0x802a08, 0xffa040, t));
+        ctx.tileQuad(g, x, y, mixColor(DISASTERS.ember, DISASTERS.flame, t), 0.035, 0.02, mixColor(DISASTERS.emberGlow, DISASTERS.flameGlow, t));
         // Glowing embers scattered over the tile.
         for (let k = 0; k < 3; k++) {
           const u = 0.2 + hash01(x, y, 300 + k) * 0.6;
           const v = 0.2 + hash01(x, y, 320 + k) * 0.6;
           const s = 0.08 + t * 0.08;
-          g.pyramid(x + u, ctx.tileY(x, y) + 0.03, y + v, s, s * 0.8, s, 0xffb347);
+          g.pyramid(x + u, ctx.tileY(x, y) + 0.03, y + v, s, s * 0.8, s, DISASTERS.flameTip);
         }
       } else if (r > 0) {
-        ctx.tileQuad(g, x, y, mixColor(0x8a3030, 0xff4a4a, r / 255), 0.03, 0.06, 0x7a1010);
+        ctx.tileQuad(g, x, y, mixColor(DISASTERS.riotLow, DISASTERS.riotHigh, r / 255), 0.03, 0.06, DISASTERS.riotGlow);
       }
-      if (q > 0) ctx.tileQuad(g, x, y, mixColor(0x7a9a28, 0xd6ff4a, q / 255), 0.025, 0, q > 120 ? 0x9cff2a : 0);
+      if (q > 0) ctx.tileQuad(g, x, y, mixColor(DISASTERS.toxicLow, DISASTERS.toxicHigh, q / 255), 0.025, 0, q > 120 ? DISASTERS.toxicGlow : 0);
     }
   }
   return g.isEmpty ? null : g.build();
@@ -73,7 +73,7 @@ export function registerHazards(client: ClientCore): void {
     }
     const data = world.layer(DISASTER_LAYERS.flood).data;
     const size = world.size;
-    const g = new GeoBuilder();
+    const g = new GeoBuilder(CHUNK_GEO);
     let n = 0;
     for (let i = 0; i < data.length; i++) {
       const d = data[i] ?? 0;
@@ -82,15 +82,15 @@ export function registerHazards(client: ClientCore): void {
       const x = i % size;
       const y = (i / size) | 0;
       const top = (world.tileMinH(i) + d) * HEIGHT_STEP - 0.02;
-      const color = shade(mixColor(0x7a8f7a, 0x3f6f8f, Math.min(1, d / 3)), 0.95 + hash01(x, y, 17) * 0.1);
+      const color = shade(mixColor(DISASTERS.floodShallow, DISASTERS.floodDeep, Math.min(1, d / 3)), 0.95 + hash01(x, y, 17) * 0.1);
       g.quad([x, top, y], [x, top, y + 1], [x + 1, top, y + 1], [x + 1, top, y], color);
       // Muddy foam where the flood meets dry land.
       const edge = (n2: number): boolean => (data[n2] ?? 0) === 0 && !world.isWater(n2);
       const f = top + 0.005;
-      if (y > 0 && edge(i - size)) g.quad([x, f, y], [x, f, y + 0.14], [x + 1, f, y + 0.14], [x + 1, f, y], 0xd9d2bc);
-      if (y < size - 1 && edge(i + size)) g.quad([x, f, y + 0.86], [x, f, y + 1], [x + 1, f, y + 1], [x + 1, f, y + 0.86], 0xd9d2bc);
-      if (x > 0 && edge(i - 1)) g.quad([x, f, y], [x, f, y + 1], [x + 0.14, f, y + 1], [x + 0.14, f, y], 0xd9d2bc);
-      if (x < size - 1 && edge(i + 1)) g.quad([x + 0.86, f, y], [x + 0.86, f, y + 1], [x + 1, f, y + 1], [x + 1, f, y], 0xd9d2bc);
+      if (y > 0 && edge(i - size)) g.quad([x, f, y], [x, f, y + 0.14], [x + 1, f, y + 0.14], [x + 1, f, y], DISASTERS.floodFoam);
+      if (y < size - 1 && edge(i + size)) g.quad([x, f, y + 0.86], [x, f, y + 1], [x + 1, f, y + 1], [x + 1, f, y + 0.86], DISASTERS.floodFoam);
+      if (x > 0 && edge(i - 1)) g.quad([x, f, y], [x, f, y + 1], [x + 0.14, f, y + 1], [x + 0.14, f, y], DISASTERS.floodFoam);
+      if (x < size - 1 && edge(i + 1)) g.quad([x + 0.86, f, y], [x + 0.86, f, y + 1], [x + 1, f, y + 1], [x + 1, f, y], DISASTERS.floodFoam);
     }
     flood.geometry.dispose();
     flood.geometry = n > 0 ? g.build() : new BufferGeometry();

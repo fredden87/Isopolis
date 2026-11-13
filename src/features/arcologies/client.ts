@@ -30,7 +30,8 @@ function litShare(s: Structure, capacity: number): number {
 function registerEffects(client: ClientCore): void {
   const { render, world } = client;
   const halo = render.pools.get('arcologies.halo', () => {
-    const g = new GeoBuilder();
+    // The halo floats: no ground plane to darken it.
+    const g = new GeoBuilder({ ground: null });
     buildHalo(g);
     return g.build();
   }, { castShadow: false });

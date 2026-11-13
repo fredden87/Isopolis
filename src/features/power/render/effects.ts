@@ -4,7 +4,7 @@
  */
 import type { ClientCore } from '@core/client';
 import { S_BURNING, S_CONSTRUCTING, S_DISABLED, type Structure } from '@core/grid';
-import { GeoBuilder, type Emitter } from '@core/render';
+import { GeoBuilder, POWER, type Emitter } from '@core/render';
 import { AdditiveBlending, CylinderGeometry, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3 } from 'three';
 import { PLANT_KEYS } from '../contracts';
 import { buildRotor, facingWater, PLANT_EFFECTS } from './models';
@@ -26,13 +26,14 @@ export function registerPlantEffects(client: ClientCore): void {
   const { render, world } = client;
   const live = new Map<number, Live>();
   const rotorPool = render.pools.get('power.rotor', () => {
-    const g = new GeoBuilder();
+    // The rotor is placed on top of its tower: no ground plane to darken it.
+    const g = new GeoBuilder({ ground: null });
     buildRotor(g);
     return g.build();
   }, { castShadow: false });
   const beamGeometry = new CylinderGeometry(0.1, 0.22, 26, 12, 1, true);
   beamGeometry.translate(0, 13, 0);
-  const beamMaterial = new MeshBasicMaterial({ color: 0x8ff0ff, transparent: true, opacity: 0.35, blending: AdditiveBlending, depthWrite: false });
+  const beamMaterial = new MeshBasicMaterial({ color: POWER.beam, transparent: true, opacity: 0.35, blending: AdditiveBlending, depthWrite: false });
   const m = new Matrix4();
   const q = new Quaternion();
   const one = new Vector3(1, 1, 1);

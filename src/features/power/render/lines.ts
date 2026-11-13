@@ -1,6 +1,6 @@
 /** Chunk layer of pylons and sagging wires that follow the terrain. SPEC 9.1. */
 import type { ClientCore } from '@core/client';
-import { HEIGHT_STEP, type ChunkContext, type V3 } from '@core/render';
+import { HEIGHT_STEP, POWER, type ChunkContext, type V3 } from '@core/render';
 import type { BufferGeometry } from 'three';
 import { isNetworkKind } from '../config';
 import { POWER_LAYERS, SURFACE_POWER_LINE } from '../contracts';
@@ -8,10 +8,10 @@ import { cable } from './shapes';
 
 const PYLON_H = 0.78;
 const ARM = 0.17;
-const PYLON = 0x9aa0a8;
-const ARM_COLOR = 0x6d737b;
-const WIRE = 0x2b2f35;
-const PIER = 0xa59f92;
+const PYLON = POWER.line.pylon;
+const ARM_COLOR = POWER.line.arm;
+const WIRE = POWER.line.wire;
+const PIER = POWER.line.pier;
 
 function groundY(ctx: ChunkContext, x: number, y: number): number {
   const w = ctx.world;
@@ -56,8 +56,8 @@ function buildLines(ctx: ChunkContext): BufferGeometry | null {
         if (armX || both) g.boxC(cx, top - 0.06, cz, ARM * 2 + 0.06, 0.035, 0.04, ARM_COLOR);
         if (!armX || both) g.boxC(cx, top - 0.06, cz, 0.04, 0.035, ARM * 2 + 0.06, ARM_COLOR);
         for (const s of [-1, 1]) {
-          if (armX || both) g.boxC(cx + s * ARM, top - 0.13, cz, 0.025, 0.07, 0.025, 0xd8d2c4);
-          if (!armX || both) g.boxC(cx, top - 0.13, cz + s * ARM, 0.025, 0.07, 0.025, 0xd8d2c4);
+          if (armX || both) g.boxC(cx + s * ARM, top - 0.13, cz, 0.025, 0.07, 0.025, POWER.line.insulator);
+          if (!armX || both) g.boxC(cx, top - 0.13, cz + s * ARM, 0.025, 0.07, 0.025, POWER.line.insulator);
         }
       }
       // Wires to the east and south neighbours (each span drawn once).

@@ -8,6 +8,14 @@ export interface CoreSettings {
   quality: Quality;
   dayNight: boolean;
   bloom: boolean;
+  /** Screen-space ambient occlusion (`medium` and `high`). */
+  ao: boolean;
+  /** Building outlines (`high`). */
+  outlines: boolean;
+  /** Experiment: tilt-shift blur at the top and bottom of the view. */
+  tiltShift: boolean;
+  /** Experiment: film-like colour-grading lookup table. */
+  lut: boolean;
   edgeScroll: boolean;
   smoothZoom: boolean;
 }
@@ -19,6 +27,10 @@ const DEFAULTS: CoreSettings = {
   quality: 'medium',
   dayNight: true,
   bloom: true,
+  ao: true,
+  outlines: true,
+  tiltShift: false,
+  lut: false,
   edgeScroll: false,
   smoothZoom: false,
 };

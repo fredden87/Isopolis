@@ -1,7 +1,7 @@
 /** Zoning toolbar groups and rectangle-drag zone tools with a zone-coloured preview (SPEC 4.1, 11). */
 import { DoubleSide, Mesh, MeshBasicMaterial, BufferGeometry } from 'three';
 import type { ClientCore, ClientWorld } from '@core/client';
-import { GeoBuilder, HEIGHT_STEP, type RenderCore, type V3 } from '@core/render';
+import { CHUNK_GEO, GeoBuilder, HEIGHT_STEP, type RenderCore, type V3 } from '@core/render';
 import type { PointerInfo, Tool } from '@core/ui';
 import {
   ZONE_COM_DENSE,
@@ -59,7 +59,8 @@ class ZonePreview {
     if (key === this.last && this.mesh.visible) return;
     this.last = key;
     const w = this.world;
-    const g = new GeoBuilder();
+    // World coordinates: no ground plane at Y = 0 and no outline surfaces.
+    const g = new GeoBuilder(CHUNK_GEO);
     const h = (cx: number, cy: number): number => w.cornerH(cx, cy) * HEIGHT_STEP + 0.03;
     for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) {
       for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) {

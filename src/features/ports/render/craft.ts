@@ -2,7 +2,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { ClientCore, ClientWorld } from '@core/client';
 import { S_CONSTRUCTING, type Structure } from '@core/grid';
-import { GeoBuilder, HEIGHT_STEP, type InstancePool } from '@core/render';
+import { GLOW, GeoBuilder, HEIGHT_STEP, PORTS, SIGNAL, type InstancePool } from '@core/render';
 import { PORT_DEFS } from '../contracts';
 import { plane } from './models';
 
@@ -24,14 +24,14 @@ interface Route {
 
 function shipGeometry(): ReturnType<GeoBuilder['build']> {
   const g = new GeoBuilder();
-  g.box(-0.42, 0, -0.1, 0.84, 0.1, 0.2, 0x3a4652, { top: 0x7b4a3a });
-  g.box(0.42, 0, -0.06, 0.08, 0.08, 0.12, 0x3a4652);
-  g.box(-0.4, 0.1, -0.08, 0.16, 0.18, 0.16, 0xe8e6e0);
-  g.box(-0.38, 0.2, -0.085, 0.12, 0.04, 0.17, 0x2b3440, { glow: 0xffe6a8 });
-  const colors = [0xb5482f, 0x2f6ea8, 0x3b8a5a, 0xd2a43a];
+  g.box(-0.42, 0, -0.1, 0.84, 0.1, 0.2, PORTS.ship.hull, { top: PORTS.ship.deck });
+  g.box(0.42, 0, -0.06, 0.08, 0.08, 0.12, PORTS.ship.hull);
+  g.box(-0.4, 0.1, -0.08, 0.16, 0.18, 0.16, PORTS.ship.bridge);
+  g.box(-0.38, 0.2, -0.085, 0.12, 0.04, 0.17, PORTS.ship.window, { glow: GLOW.warm });
+  const colors = PORTS.containers;
   for (let k = 0; k < 4; k++) g.box(-0.2 + k * 0.15, 0.1, -0.07, 0.13, 0.09, 0.14, colors[k]!);
-  g.box(0.4, 0.1, -0.01, 0.02, 0.02, 0.02, 0x2f9e4f, { glow: 0x40ff60 });
-  g.box(-0.36, 0.28, -0.01, 0.02, 0.06, 0.02, 0xffffff, { glow: 0xffffff });
+  g.box(0.4, 0.1, -0.01, 0.02, 0.02, 0.02, SIGNAL.green, { glow: GLOW.green });
+  g.box(-0.36, 0.28, -0.01, 0.02, 0.06, 0.02, GLOW.white, { glow: GLOW.white });
   return g.build();
 }
 

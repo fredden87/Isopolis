@@ -21,9 +21,9 @@ standing through fires, floods and a visiting giant tortoise.
 
 <br>
 
-<img src="docs/screenshots/06-demo-city-day.png" alt="Larkspur Bay, the demo city of about 40,000 residents, by day" width="100%">
+<img src="docs/readme/day.png" alt="Larkspur Bay, the demo city of about 40,000 residents, by day" width="100%">
 
-<sub><i>Larkspur Bay, the built-in demo city (about 40,000 residents)</i></sub>
+<sub><i>Larkspur Bay, the built-in demo city (about 40,000 residents), on the High graphics preset</i></sub>
 
 </div>
 
@@ -120,6 +120,26 @@ To skip setup:
 | A first town: road, power and zones | The same town a few years later |
 
 The end-to-end tests regenerate `docs/screenshots/` on every run.
+
+</details>
+
+<details>
+<summary><b>Graphics upgrade: before and after</b></summary>
+<br>
+
+Ambient occlusion, baked shading and roof rims, building outlines, a tuned palette, a time-of-day colour
+grade, stable shadows and new water (`docs/GRAPHICS_PLAN.md`). The same views before and after, on the
+`high` preset unless noted:
+
+| Before | After |
+|---|---|
+| ![Downtown by day, before](docs/screenshots/graphics/before-downtown-day-high.jpg) | ![Downtown by day, after](docs/screenshots/graphics/after-downtown-day-high.jpg) |
+| ![Downtown at night, before](docs/screenshots/graphics/before-downtown-night-high.jpg) | ![Downtown at night, after](docs/screenshots/graphics/after-downtown-night-high.jpg) |
+| ![Industry, before](docs/screenshots/graphics/before-industry-day-high.jpg) | ![Industry, after](docs/screenshots/graphics/after-industry-day-high.jpg) |
+| ![Coast, before](docs/screenshots/graphics/before-coast-day-high.jpg) | ![Coast, after](docs/screenshots/graphics/after-coast-day-high.jpg) |
+| ![Downtown on the low preset, before](docs/screenshots/graphics/before-downtown-day-low.jpg) | ![Downtown on the low preset, after](docs/screenshots/graphics/after-downtown-day-low.jpg) |
+
+`docs/screenshots/graphics/` has every preset by day, dusk and night.
 
 </details>
 

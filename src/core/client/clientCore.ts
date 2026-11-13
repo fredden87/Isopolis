@@ -231,11 +231,15 @@ export class ClientCore {
     const applyQuality = (): void => {
       render.setQuality(settings.get('quality'));
       render.setBloom(settings.get('bloom'));
+      render.setAo(settings.get('ao'));
+      render.setOutlines(settings.get('outlines'));
+      render.setTiltShift(settings.get('tiltShift'));
+      render.setLut(settings.get('lut'));
       render.setDayNight(settings.get('dayNight'));
       this.audio.enabled = settings.get('sound');
     };
     applyQuality();
-    for (const key of ['quality', 'bloom', 'dayNight', 'sound']) settings.on(key, applyQuality);
+    for (const key of ['quality', 'bloom', 'ao', 'outlines', 'tiltShift', 'lut', 'dayNight', 'sound']) settings.on(key, applyQuality);
 
     // Simulation state -> renderer pacing.
     sim.onState((s) => {
@@ -500,6 +504,10 @@ export class ClientCore {
     });
     toggle('dayNight', 'Day / night cycle', 50, true);
     toggle('bloom', 'Bloom on night lights', 51);
+    toggle('ao', 'Ambient occlusion', 52);
+    toggle('outlines', 'Building outlines', 53);
+    toggle('tiltShift', 'Tilt-shift blur (experimental)', 54);
+    toggle('lut', 'Film colour grade (experimental)', 55);
     toggle('smoothZoom', 'Smooth zoom', 60, true);
     toggle('edgeScroll', 'Edge scrolling', 61);
   }

@@ -1,5 +1,5 @@
 /** Small procedural building parts shared by the zone building models (model space, Y up). */
-import { shade, type GeoBuilder, type V3 } from '@core/render';
+import { GLOW, MATERIAL, NATURE, SIGNAL, TREES, ZONES, shade, type GeoBuilder, type V3 } from '@core/render';
 import type { Style } from './palette';
 
 /** Height of one storey in world units. */
@@ -71,31 +71,31 @@ export function roofUnits(g: GeoBuilder, cx: number, y: number, cz: number, w: n
   for (let k = 0; k < n; k++) {
     const fx = ((seed * (k + 3) * 37) % 100) / 100 - 0.5;
     const fz = ((seed * (k + 5) * 53) % 100) / 100 - 0.5;
-    g.boxC(cx + fx * w * 0.6, y, cz + fz * d * 0.6, 0.12, 0.07, 0.1, 0x9aa0a6);
+    g.boxC(cx + fx * w * 0.6, y, cz + fz * d * 0.6, 0.12, 0.07, 0.1, ZONES.acUnit);
   }
 }
 
 /** A rooftop water tank on legs (brick and concrete era towers). */
 export function waterTank(g: GeoBuilder, x: number, y: number, z: number): void {
-  g.box(x - 0.06, y, z - 0.06, 0.12, 0.05, 0.12, 0x5b4a3a);
-  g.cylinder(x, y + 0.05, z, 0.07, 0.12, 0x7a5a3c, { segments: 6 });
-  g.cylinder(x, y + 0.17, z, 0.075, 0.05, 0x5a4636, { segments: 6, rTop: 0 });
+  g.box(x - 0.06, y, z - 0.06, 0.12, 0.05, 0.12, ZONES.chimney);
+  g.cylinder(x, y + 0.05, z, 0.07, 0.12, ZONES.waterTank, { segments: 6 });
+  g.cylinder(x, y + 0.17, z, 0.075, 0.05, ZONES.waterTankRoof, { segments: 6, rTop: 0 });
 }
 
 /** Antenna mast with a red light at the top. */
 export function antenna(g: GeoBuilder, x: number, y: number, z: number, h: number): void {
-  g.box(x - 0.015, y, z - 0.015, 0.03, h, 0.03, 0xb8bcc2);
-  g.box(x - 0.025, y + h, z - 0.025, 0.05, 0.04, 0.05, 0xd03030, { glow: 0xff3030 });
+  g.box(x - 0.015, y, z - 0.015, 0.03, h, 0.03, MATERIAL.steelPale);
+  g.box(x - 0.025, y + h, z - 0.025, 0.05, 0.04, 0.05, SIGNAL.red, { glow: GLOW.red });
 }
 
 /** A green roof garden with shrubs. */
 export function roofGarden(g: GeoBuilder, cx: number, y: number, cz: number, w: number, d: number, seed: number): void {
-  g.boxC(cx, y, cz, w, 0.03, d, 0x5c9e4f);
+  g.boxC(cx, y, cz, w, 0.03, d, ZONES.roofGarden);
   const n = 3;
   for (let k = 0; k < n; k++) {
     const fx = ((seed * (k + 2) * 41) % 100) / 100 - 0.5;
     const fz = ((seed * (k + 7) * 29) % 100) / 100 - 0.5;
-    g.cylinder(cx + fx * w * 0.7, y + 0.03, cz + fz * d * 0.7, 0.06, 0.1, 0x3f7f3a, { segments: 5, rTop: 0 });
+    g.cylinder(cx + fx * w * 0.7, y + 0.03, cz + fz * d * 0.7, 0.06, 0.1, ZONES.shrub, { segments: 5, rTop: 0 });
   }
 }
 
@@ -104,20 +104,20 @@ export function solar(g: GeoBuilder, cx: number, y: number, cz: number, w: numbe
   const rows = Math.max(1, Math.round(d / 0.16));
   for (let k = 0; k < rows; k++) {
     const z = cz - d / 2 + (k + 0.5) * (d / rows);
-    g.boxC(cx, y, z, w * 0.85, 0.025, (d / rows) * 0.7, 0x24364f, { top: 0x2f4a70 });
+    g.boxC(cx, y, z, w * 0.85, 0.025, (d / rows) * 0.7, ZONES.solarPanel, { top: ZONES.solarPanelTop });
   }
 }
 
 /** A small broadleaf tree. */
 export function tree(g: GeoBuilder, x: number, z: number, s: number): void {
-  g.box(x - 0.02 * s, GROUND, z - 0.02 * s, 0.04 * s, 0.1 * s, 0.04 * s, 0x6b4f35);
-  g.cylinder(x, GROUND + 0.08 * s, z, 0.11 * s, 0.2 * s, 0x4f8f45, { segments: 6, rTop: 0.04 * s });
+  g.box(x - 0.02 * s, GROUND, z - 0.02 * s, 0.04 * s, 0.1 * s, 0.04 * s, NATURE.trunk);
+  g.cylinder(x, GROUND + 0.08 * s, z, 0.11 * s, 0.2 * s, TREES.oak.dark, { segments: 6, rTop: 0.04 * s });
 }
 
 /** A garden pool. */
 export function pool(g: GeoBuilder, x: number, z: number, w: number, d: number): void {
-  g.boxC(x, GROUND, z, w + 0.04, 0.012, d + 0.04, 0xe6e2d6);
-  g.boxC(x, GROUND, z, w, 0.018, d, 0x4fb3d9, { top: 0x5cc4e8 });
+  g.boxC(x, GROUND, z, w + 0.04, 0.012, d + 0.04, ZONES.poolEdge);
+  g.boxC(x, GROUND, z, w, 0.018, d, ZONES.pool, { top: ZONES.poolTop });
 }
 
 /** A striped shop awning on the +z face of a wall at z = zFace, sloping down and out. */
@@ -180,7 +180,7 @@ export function smokestack(
   y = GROUND,
 ): void {
   g.cylinder(x, y, z, r, h, color, { segments: 6, rTop: r * 0.8 });
-  g.cylinder(x, y + h * 0.82, z, r * 0.86, h * 0.08, 0xc03a2a, { segments: 6 });
+  g.cylinder(x, y + h * 0.82, z, r * 0.86, h * 0.08, ZONES.tankBand, { segments: 6 });
   tops?.push([x, y + h, z]);
 }
 
@@ -196,15 +196,15 @@ export function debris(g: GeoBuilder, size: number, seed: number): void {
   for (let k = 0; k < 3 + size; k++) {
     const fx = ((seed * (k + 3) * 61) % 100) / 100 - 0.5;
     const fz = ((seed * (k + 11) * 23) % 100) / 100 - 0.5;
-    g.boxC(fx * size * 0.85, GROUND, fz * size * 0.85, 0.07 + (k % 3) * 0.03, 0.03 + (k % 2) * 0.02, 0.05, 0x5a4a3a);
+    g.boxC(fx * size * 0.85, GROUND, fz * size * 0.85, 0.07 + (k % 3) * 0.03, 0.03 + (k % 2) * 0.02, 0.05, ZONES.debris);
   }
 }
 
 /** A lattice crane for construction sites. */
 export function crane(g: GeoBuilder, x: number, z: number, h: number, jib: number): void {
-  const c = 0xe0b030;
+  const c = ZONES.crane;
   g.box(x - 0.04, GROUND, z - 0.04, 0.08, h, 0.08, c);
   g.box(x - jib * 0.25, GROUND + h, z - 0.03, jib, 0.06, 0.06, c);
-  g.box(x - jib * 0.25 - 0.02, GROUND + h - 0.08, z - 0.06, 0.12, 0.08, 0.12, 0x6a6a6a);
-  g.box(x + jib * 0.75 - 0.03, GROUND + h - 0.25, z - 0.005, 0.01, 0.25, 0.01, 0x333333);
+  g.box(x - jib * 0.25 - 0.02, GROUND + h - 0.08, z - 0.06, 0.12, 0.08, 0.12, ZONES.craneWeight);
+  g.box(x + jib * 0.75 - 0.03, GROUND + h - 0.25, z - 0.005, 0.01, 0.25, 0.01, ZONES.craneCable);
 }
