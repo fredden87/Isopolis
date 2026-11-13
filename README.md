@@ -1,123 +1,219 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<div align="center">
+
+<img src="assets/icon.svg" width="88" height="88" alt="Isopolis icon">
 
 # Isopolis
 
-An original isometric city builder for the browser. Zone land, lay roads, rails and subways, power and
-water the city, balance the budget, and keep it standing through fires, floods and a visiting giant
-tortoise. Everything is drawn in code (procedural low-poly geometry in Three.js), every sound is
-synthesised, and the simulation runs deterministically in a Web Worker.
+**An isometric city builder that runs entirely in the browser.**
 
-![The demo city by day](docs/screenshots/06-demo-city-day.png)
-![The demo city at night](docs/screenshots/09-demo-city-night.png)
+Zone land, lay roads, rails and subways, power and water your city, balance the budget, and keep it
+standing through fires, floods and a visiting giant tortoise.
 
-## Run it
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
+![Three.js](https://img.shields.io/badge/Three.js-r170-000000?logo=threedotjs&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)
+![Vitest](https://img.shields.io/badge/Vitest-unit%20%2B%20soak-6E9F18?logo=vitest&logoColor=white)
+![Playwright](https://img.shields.io/badge/Playwright-e2e-2EAD33?logo=playwright&logoColor=white)
+![No backend](https://img.shields.io/badge/backend-none-14b8a6)
 
-```
+[Quick start](#quick-start) · [Gallery](#gallery) · [Features](#features) · [How to play](#how-to-play) ·
+[Controls](#controls) · [Architecture](#architecture) · [Development](#development)
+
+<br>
+
+<img src="docs/screenshots/06-demo-city-day.png" alt="Larkspur Bay, the demo city of about 40,000 residents, by day" width="100%">
+
+<sub><i>Larkspur Bay, the built-in demo city (about 40,000 residents)</i></sub>
+
+</div>
+
+---
+
+## Highlights
+
+- 🏙️ **A full city simulation.** RCI demand, land value, pollution, crime, traffic, power and water
+  networks, ageing population, eight industries, budgets, bonds and ordinances.
+- 🎨 **Every asset is generated in code.** Buildings, terrain, water, vehicles and effects are
+  procedural low-poly Three.js geometry, and all sound is synthesised with WebAudio. The game ships no
+  image or audio files.
+- ⚙️ **Deterministic simulation in a Web Worker.** It uses fixed ticks and a single seeded RNG, so the
+  same seed and command log always give the same state hash. Average tick time is about 1 ms.
+- 🌗 **Day and night, four rotations, twelve overlays and an underground view.** Lights come on at
+  night, and every data map has a legend.
+- 🌪️ **Ten disasters** with emergency crews you dispatch yourself. Each one can be switched off or
+  started by hand.
+- 💾 **Saves stay in your browser.** Named slots live in IndexedDB, with yearly autosave, JSON
+  export and import, and versioned save migrations.
+
+## Quick start
+
+```bash
 npm install
-npm run dev          # http://127.0.0.1:5173
+npm run dev            # → http://127.0.0.1:5173
 ```
 
-| Script | What it does |
-|---|---|
-| `npm run dev` | development server |
-| `npm run build` / `npm run preview` | production build / serve it on port 4173 |
-| `npm run typecheck` | TypeScript (strict, `noUncheckedIndexedAccess`) |
-| `npm run lint` | ESLint, the architecture rules and the placeholder check |
-| `npm test` | unit and integration tests (Vitest) |
-| `npm run soak` | headless 55-year city, plus a 256×256 run |
-| `npm run test:e2e` | Playwright tests against a fresh production build; writes `docs/screenshots/` |
-| `npm run check` | all of the above, in sequence |
-| `npm run demo:build` | rebuilds the pre-built demo city save |
-| `npm run shot -- --url … --out …` | scripted screenshot of a running server (see `scripts/shot.mjs`) |
+To skip setup:
 
-Useful URLs: `/?demo` loads the demo city at once; `/?autostart&size=64&seed=7&flat` skips the New City
-dialog (see `src/app/main.ts` for every parameter).
+| URL | Opens |
+|---|---|
+| `/?demo` | the finished demo city right away |
+| `/?autostart&size=64&seed=7&flat` | a new 64×64 flat map with no New City dialog |
+
+`src/app/main.ts` lists every URL parameter.
+
+## Gallery
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/readme/night.png" alt="The demo city at night"></td>
+    <td width="50%"><img src="docs/screenshots/07-demo-city-close.png" alt="Downtown up close"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Night</b>: lit windows, street lights, glowing industry</td>
+    <td align="center"><b>Downtown</b>: procedural towers, shops, parks and services</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/01-new-city-dialog.png" alt="New City dialog"></td>
+    <td><img src="docs/screenshots/05-demo-city-overview.png" alt="Demo city overview"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>New City</b>: live map preview while you tune hills, water and trees</td>
+    <td align="center"><b>Overview</b>: zoomed out over coast, rail and the city grid</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/11-overlay-traffic.png" alt="Traffic overlay"></td>
+    <td><img src="docs/readme/overlay-pollution.png" alt="Pollution overlay"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Traffic overlay</b>: congestion shown street by street</td>
+    <td align="center"><b>Pollution overlay</b>: smog spreading from the industrial district</td>
+  </tr>
+  <tr>
+    <td><img src="docs/readme/underground.png" alt="Underground view"></td>
+    <td><img src="docs/screenshots/04-budget-window.png" alt="Budget window"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Underground</b>: water pipes and subway, with the surface faded out</td>
+    <td align="center"><b>Budget</b>: taxes, department funding, bonds and ordinances</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/16-disaster-tornado.png" alt="Tornado disaster"></td>
+    <td><img src="docs/screenshots/13-windows.png" alt="Newspaper and other windows"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Disasters</b>: a tornado tearing through a young town</td>
+    <td align="center"><b>Windows</b>: newspaper, graphs, population, industry, neighbours, map</td>
+  </tr>
+</table>
+
+<details>
+<summary><b>More screenshots</b></summary>
+<br>
+
+| | |
+|---|---|
+| ![Night, close up](docs/readme/night-close.png) | ![Rotated view](docs/readme/rotated.png) |
+| Night, close up | The same city rotated 90° |
+| ![Fire](docs/screenshots/10-disaster-fire.png) | ![Mossback](docs/screenshots/17-disaster-mossback.png) |
+| A fire breaks out downtown | Mossback, the giant tortoise, after a visit |
+| ![First town](docs/screenshots/02-first-town-built.png) | ![Town grown](docs/screenshots/03-town-grown.png) |
+| A first town: road, power and zones | The same town a few years later |
+
+The end-to-end tests regenerate `docs/screenshots/` on every run.
+
+</details>
+
+## Features
+
+| Area | What's in it |
+|---|---|
+| **Terrain** | Generated hills, coastlines, rivers with waterfalls, lakes and forests. Raise, lower, level, water and tree tools. Maps of 64², 128² and 256². |
+| **Zoning and growth** | Light and dense residential, commercial and industrial zones. Buildings grow through five stages and 1×1, 2×2 and 3×3 footprints. They can also decay, be abandoned and collapse. |
+| **Transport** | Roads, highways with on-ramps, rail, subway, bus depots and stations. Bridges (three types) and tunnels are built automatically. Traffic is simulated with congestion, and cars, buses and trains are animated. |
+| **Utilities** | Nine power plant types unlocked by year, with ageing and brownouts. Water pumps, towers, treatment, desalination and underground pipes. |
+| **Services** | Police, fire, hospital, school, college, library, museum and prison. Parks, fountain, zoo, stadium and marina. |
+| **Economy** | RCI demand, land value, pollution and crime. Population with age groups, life expectancy and education. Eight industries with their own tax rates, eighteen ordinances, bonds with credit ratings, advisors, a yearly review, and recall from office. |
+| **The wider world** | Four neighbour cities, a seaport, an airport and a military base offer. |
+| **Disasters** | Fire, flood, tornado, earthquake, cyclone, riot, reactor meltdown, beam misfire, air crash and Mossback, with emergency crews to dispatch. |
+| **Landmarks** | Four arcologies and five milestone rewards. |
+| **Interface** | Budget, Graphs, Population, Industry, Neighbours, Map, Newspaper and Inspect windows. Twelve overlays, an underground view, day and night, and four rotations. Undo works within the current month. |
 
 ## How to play
 
-1. **New City**: choose a name, map size (64 / 128 / 256), start year, difficulty and landscape, then
-   *Found city*. Before founding, the landscape tools are free.
-2. Build a **power plant**, connect it with **power lines** (zoned land and buildings carry power
-   too; lines may cross roads), lay **roads**, and **zone** residential, commercial and industrial land
-   within three tiles of a road.
-3. Add **water** (pumps, pipes in the underground view) so dense zones can grow tall, then services,
-   parks, transit and ports as the city asks for them. Watch the RCI meter and the message ticker.
-4. Open **Budget** to set taxes, department funding, ordinances and bonds. *File ▸ Load demo city*
-   shows a finished city of about 40,000 residents.
+1. **Found a city.** Choose a name, map size, start year, difficulty and landscape. Terrain tools are
+   free until you click *Found city*.
+2. **Build the basics.** Place a power plant, connect it with power lines, lay roads, and zone
+   residential, commercial and industrial land within three tiles of a road.
+3. **Grow it.** Add water (pumps and pipes, laid in the underground view) so dense zones can grow
+   tall. Then add services, parks, transit and ports as the RCI meter and the message ticker ask
+   for them.
+4. **Run the books.** Open **Budget** to set taxes, department funding, ordinances and bonds.
 
-### Controls
+> [!TIP]
+> To explore a finished city first, use **File ▸ Load demo city** or open `/?demo`.
+
+## Controls
 
 | Input | Action |
 |---|---|
-| Left click / drag | use the selected tool (drag for roads, rails, lines, pipes, zones, bulldozer) |
-| Right drag, middle drag, or left drag with no tool | pan |
-| Right click, `Esc` | cancel the drag, then put the tool away |
-| `W A S D`, arrow keys | pan |
-| `Q` / `E` | rotate the view 90° |
-| `+` / `−`, mouse wheel | zoom (three levels; smooth zoom is an option) |
-| `Space`, `1`–`4` | pause; speeds Stroll, Jog, Sprint, Warp |
-| `U` | underground view |
-| `Ctrl+Z` | undo the last placement (within the same month) |
-| `Ctrl+S` | save |
-| `B` `R` `H` `T` `L` `P` `Z` `X` `C` `I` | bulldozer, road, highway, rail, power line, pipe, residential, commercial, industrial, inspect |
+| Left click / drag | Use the selected tool (drag for roads, rails, lines, pipes, zones, bulldozer) |
+| Right drag, middle drag, or left drag with no tool | Pan |
+| Right click, <kbd>Esc</kbd> | Cancel the drag, then put the tool away |
+| <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, arrow keys | Pan |
+| <kbd>Q</kbd> / <kbd>E</kbd> | Rotate the view 90° |
+| <kbd>+</kbd> / <kbd>−</kbd>, mouse wheel | Zoom (three levels; smooth zoom is an option) |
+| <kbd>Space</kbd>, <kbd>1</kbd>–<kbd>4</kbd> | Pause; speeds *Stroll*, *Jog*, *Sprint*, *Warp* |
+| <kbd>U</kbd> | Underground view |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo the last placement (within the same month) |
+| <kbd>Ctrl</kbd>+<kbd>S</kbd> | Save |
 
-## What is in the game
-
-- **Terrain**: generated hills, sea, rivers with waterfalls, lakes and forests; raise, lower, level,
-  water and tree tools; three map sizes.
-- **Zoning and growth**: light and dense residential, commercial and industrial zones; buildings grow
-  through five stages and 1×1, 2×2 and 3×3 footprints, decay, are abandoned and collapse.
-- **Transport**: roads, highways with on-ramps, rail, subway, bus depots, stations, automatic bridges
-  (three types) and tunnels, a traffic simulation with congestion, animated cars, buses and trains.
-- **Power**: nine plant types unlocked by year, ageing, brownouts, power lines.
-- **Water**: pumps, towers, treatment, desalination, underground pipes.
-- **Services and recreation**: police, fire, hospital, school, college, library, museum, prison; parks,
-  fountain, zoo, stadium, marina.
-- **Economy**: RCI demand, land value, pollution, crime, population with ages, life expectancy and
-  education, eight industries with their own tax rates, property taxes, eighteen ordinances, bonds
-  with credit ratings, department funding, advisors, a yearly review, recall from office.
-- **The world outside**: four neighbour cities, seaport, airport, a military base offer.
-- **Disasters**: fire, flood, tornado, earthquake, cyclone, riot, reactor meltdown, beam misfire, air
-  crash and Mossback, with emergency crews to dispatch; each can be switched off or started by hand.
-- **Landmarks**: four arcologies and five milestone rewards.
-- **Windows**: Budget, Graphs, Population, Industry, Neighbours, Map, Newspaper, Inspect.
-- **Views**: twelve data overlays with legends, underground view, day and night, four rotations.
-- **Saving**: named slots in IndexedDB, yearly autosave, JSON export and import, versioned saves.
+**Tool hotkeys:** <kbd>B</kbd> bulldozer · <kbd>R</kbd> road · <kbd>H</kbd> highway · <kbd>T</kbd> rail ·
+<kbd>L</kbd> power line · <kbd>P</kbd> pipe · <kbd>Z</kbd> residential · <kbd>X</kbd> commercial ·
+<kbd>C</kbd> industrial · <kbd>I</kbd> inspect
 
 ## Architecture
 
-The code is organised by feature (vertical slices), not by technical layer.
+The code is organised by **feature (vertical slices)**, not by technical layer. Each of the 25 slices
+owns its simulation logic, commands, rendering, UI, persistence and tests.
 
-```
-                      ┌─────────────────────── src/app ───────────────────────┐
-                      │ main.ts (browser)                 sim.worker.ts (worker)│
-                      │ clientSlices.ts                   simSlices.ts          │
-                      └──────────┬───────────────────────────────┬─────────────┘
-          registerClient(client) │                               │ registerSim(sim)
-┌────────────────────────────────▼───────────────────────────────▼────────────────────────────────┐
-│ src/features/<slice>/   contracts.ts · config.ts · sim/ · render/ · ui/ · persistence · tests     │
-│                                                                                                   │
-│ terrain   bulldozer   transport   power   water   zoning   demand   land-value   pollution  crime │
-│ services  recreation  population  industry  budget  neighbors  ports  disasters  arcologies       │
-│ rewards   newspaper   graphs   query   time-controls   demo-city                                  │
-│                                                                                                   │
-│ A slice imports only core/ and other slices' contracts.ts (queries, commands, events, models).    │
-└────────────────────────────────┬───────────────────────────────┬────────────────────────────────┘
-                                 │                               │
-┌────────────────────────────────▼───────────────────────────────▼────────────────────────────────┐
-│ src/core/   grid · tick · bus · sim · worker · persistence        render · ui · audio · client   │
-│             (simulation kernel, no DOM, no Three.js)              (Three.js scene, DOM shell)     │
-└───────────────────────────────────────────────────────────────────────────────────────────────────┘
-        worker ── snapshots on new game / load; otherwise incremental tile, structure,
-                  read-model and event diffs ──▶ client mirror ──▶ chunk meshes, instances, UI
+```mermaid
+flowchart TB
+    subgraph app["src/app"]
+        direction LR
+        main["main.ts<br/>(browser)"]
+        worker["sim.worker.ts<br/>(Web Worker)"]
+    end
+
+    subgraph features["src/features/*"]
+        direction LR
+        f1["terrain · transport · power · water · zoning"]
+        f2["demand · land-value · pollution · crime · services"]
+        f3["budget · population · industry · neighbors · ports"]
+        f4["disasters · arcologies · rewards · newspaper · graphs · …"]
+    end
+
+    subgraph core["src/core"]
+        direction LR
+        kernel["grid · tick · bus · sim · persistence<br/>(no DOM, no Three.js)"]
+        client["render · ui · audio · client<br/>(Three.js scene, DOM shell)"]
+    end
+
+    main -- "registerClient()" --> features
+    worker -- "registerSim()" --> features
+    features --> core
+    worker -. "snapshots + incremental tile / read-model diffs" .-> main
 ```
 
-- The simulation is deterministic: fixed ticks (24 per month), one seeded RNG, state only in tile
-  layers, structures and each slice's serializer. The same seed and command log give the same hash.
-- `npm run lint` fails when core imports a feature, a slice imports another slice's internals,
-  simulation code touches Three.js or the DOM, or a placeholder is left in `src/`.
-- Details and worked examples: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Rules and numbers:
-  [docs/research/SPEC.md](docs/research/SPEC.md). Formulas as built: [GAMEPLAY_NOTES.md](GAMEPLAY_NOTES.md).
+**Rules that the linter enforces** (`npm run lint` fails if any is broken):
+
+- `core/` never imports from `features/`.
+- A slice imports only `core/` and other slices' `contracts.ts`, never their internals.
+- Simulation code never touches Three.js or the DOM.
+- `src/` contains no placeholders (`TODO`, `FIXME`, stubs).
+
+**The simulation is deterministic.** It runs 24 fixed ticks per month with one seeded RNG. State
+lives only in tile layers, structures and each slice's serializer, so the same seed and command log
+always produce the same hash.
 
 ### Adding a slice
 
@@ -125,12 +221,45 @@ The code is organised by feature (vertical slices), not by technical layer.
    (`registerSim(sim)`), `client.ts` (`registerClient(client)`), `index.ts` and tests.
 2. Add one line to `src/app/simSlices.ts` and one to `src/app/clientSlices.ts`.
 
-## Documents
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers the kernel APIs and gives worked examples.
 
-- `docs/research/SPEC.md` — gameplay specification (the source of truth for rules and constants)
-- `docs/ARCHITECTURE.md` — kernel APIs and how to write a slice
-- `GAMEPLAY_NOTES.md` — formulas and constants in practice, and how the balance was tuned
-- `docs/PLAN.md`, `docs/PROGRESS.md`, `docs/DECISIONS.md`, `KNOWN_DIFFERENCES.md`
-- `docs/screenshots/` — written by the end-to-end tests
+## Development
 
-Isopolis is an original game. It was created in [T3 Code](https://t3.codes).
+| Script | What it does |
+|---|---|
+| `npm run dev` | Development server with HMR |
+| `npm run build` / `npm run preview` | Production build / serve it on port 4173 |
+| `npm run typecheck` | TypeScript (strict, `noUncheckedIndexedAccess`) |
+| `npm run lint` | ESLint, the architecture rules and the placeholder check |
+| `npm test` | Unit and integration tests (Vitest) |
+| `npm run soak` | Headless 55-year city, plus a 256×256 run |
+| `npm run test:e2e` | Playwright tests against a fresh production build; writes `docs/screenshots/` |
+| `npm run check` | All of the above, in sequence |
+| `npm run demo:build` | Rebuild the pre-built demo city save |
+| `npm run shot -- --url … --out …` | Scripted screenshot of a running server (see `scripts/shot.mjs`) |
+
+### Performance
+
+Measured by the soak test, headless:
+
+| Scenario | Result |
+|---|---|
+| 128×128, 55 simulated years | average tick **0.93 ms**, slowest year 1.16 ms, heap 83 MB |
+| 256×256, 25 simulated years | 31,024 residents, **1.43 ms** per tick |
+| In browser, demo city at *Warp* speed | 0.35–0.39 ms per tick |
+
+## Project docs
+
+| Document | Contents |
+|---|---|
+| [`docs/research/SPEC.md`](docs/research/SPEC.md) | Gameplay specification, the source of truth for rules and constants |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Kernel APIs and how to write a slice |
+| [`GAMEPLAY_NOTES.md`](GAMEPLAY_NOTES.md) | Formulas and constants as built, and how the balance was tuned |
+| [`KNOWN_DIFFERENCES.md`](KNOWN_DIFFERENCES.md) | Deliberate deviations and simplifications |
+| [`docs/PLAN.md`](docs/PLAN.md) · [`docs/PROGRESS.md`](docs/PROGRESS.md) · [`docs/DECISIONS.md`](docs/DECISIONS.md) | Build plan, progress log and design decisions |
+
+---
+
+<div align="center">
+<sub>Isopolis is an original game with no third-party art, audio or names. It was built in <a href="https://t3.codes">T3 Code</a>.</sub>
+</div>
