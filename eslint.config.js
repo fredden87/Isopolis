@@ -1,0 +1,37 @@
+import js from '@eslint/js';
+import tseslint from 'typescript-eslint';
+
+export default tseslint.config(
+  { ignores: ['dist/**', 'node_modules/**', 'docs/**', 'test-results/**', 'playwright-report/**', 'tmp/**'] },
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+  {
+    rules: {
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-non-null-assertion': 'off',
+      'no-console': ['warn', { allow: ['warn', 'error'] }],
+      'prefer-const': 'error',
+      eqeqeq: ['error', 'always'],
+    },
+  },
+  {
+    files: ['scripts/**', 'tests/**', '*.config.*'],
+    languageOptions: { globals: { process: 'readonly', console: 'readonly', URL: 'readonly', window: 'readonly', document: 'readonly' } },
+    rules: { 'no-console': 'off' },
+  },
+  // Architecture rules, part 1 (the import graph is fully checked by scripts/check-architecture.mjs).
+  {
+    files: ['src/core/**'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [{ group: ['@features/*', '**/features/**'], message: 'core/ never imports from features/.' }] }],
+    },
+  },
+  {
+    files: ['src/**/sim/**'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [{ group: ['three', 'three/*'], message: 'Simulation code never imports Three.js.' }] }],
+      'no-restricted-globals': ['error', 'document', 'window', 'localStorage', 'indexedDB'],
+    },
+  },
+);

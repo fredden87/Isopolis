@@ -1,0 +1,37 @@
+{
+  "name": "isopolis",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Isopolis - an original isometric city builder for the browser",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . && node scripts/check-architecture.mjs && node scripts/check-placeholders.mjs",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "soak": "vitest run --config vitest.soak.config.ts",
+    "shot": "node scripts/shot.mjs",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run soak && npm run test:e2e",
+    "demo:build": "vite-node scripts/build-demo.ts"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@playwright/test": "^1.65.0",
+    "@types/node": "^22.20.5",
+    "@types/three": "^0.170.0",
+    "eslint": "^9.39.5",
+    "fake-indexeddb": "^6.2.8",
+    "prettier": "^3.10.1",
+    "typescript": "5.8",
+    "typescript-eslint": "^8.72.2",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7"
+  }
+}

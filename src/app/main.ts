@@ -1,0 +1,74 @@
+/**
+ * Composition root of the browser app: connects to the simulation worker, builds the
+ * ClientCore and registers every slice's client part.
+ *
+ * URL parameters (used by the end-to-end tests and for quick manual checks):
+ *   ?autostart        skip the New City dialog and found a city immediately
+ *   &size=64|128|256  map size        &seed=N  map seed       &year=N  start year
+ *   &flat             completely flat test map
+ *   &local            run the simulation on the main thread instead of a worker
+ *   &quality=low|medium|high
+ *   ?demo             load the demo city at start-up
+ */
+import { ClientCore } from '@core/client';
+import { CoreCommands } from '@core/sim';
+import { localConnection, workerConnection, type SimConnection } from '@core/worker';
+import { loadDemoCity } from '@features/demo-city/client';
+import { CLIENT_SLICES } from './clientSlices';
+import { SIM_SLICES } from './simSlices';
+
+declare global {
+  interface Window {
+    /** Debug / test handle. */
+    __iso?: { client: ClientCore; ready: Promise<void>; errors: string[] };
+  }
+}
+
+async function main(): Promise<void> {
+  const root = document.getElementById('app');
+  if (!root) throw new Error('Missing #app element');
+  const params = new URLSearchParams(location.search);
+  const errors: string[] = [];
+  window.addEventListener('error', (ev) => errors.push(String(ev.message)));
+  window.addEventListener('unhandledrejection', (ev) => errors.push(String(ev.reason)));
+
+  let conn: SimConnection;
+  if (params.has('local') || typeof Worker === 'undefined') {
+    conn = localConnection(SIM_SLICES, { autoStart: true, seed: (Date.now() & 0x7fffffff) | 1 });
+  } else {
+    conn = workerConnection(new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' }));
+  }
+
+  const autostart = params.has('autostart');
+  const demo = params.has('demo');
+  const client = new ClientCore(conn, root, { skipIntro: autostart || demo });
+  const quality = params.get('quality');
+  if (quality === 'low' || quality === 'medium' || quality === 'high') client.settings.set('quality', quality);
+  for (const register of CLIENT_SLICES) register(client);
+  client.render.attach(client.ui.canvas);
+
+  const ready = (async (): Promise<void> => {
+    await client.sim.ready;
+    if (autostart) {
+      const size = Number(params.get('size') ?? 64);
+      await client.sim.exec(CoreCommands.NewGame, {
+        size: [64, 128, 256].includes(size) ? size : 64,
+        seed: Number(params.get('seed') ?? 7),
+        startYear: Number(params.get('year') ?? 2000),
+        name: params.get('name') ?? 'Testopolis',
+        difficulty: Number(params.get('difficulty') ?? 0),
+        terrain: params.has('flat') ? { flat: true } : {},
+      });
+      await client.sim.exec(CoreCommands.Found, undefined);
+    }
+    if (demo) await loadDemoCity(client);
+  })();
+  window.__iso = { client, ready, errors };
+  await ready;
+}
+
+main().catch((err) => {
+  console.error(err);
+  const root = document.getElementById('app');
+  if (root) root.textContent = `Isopolis could not start: ${err instanceof Error ? err.message : String(err)}`;
+});
