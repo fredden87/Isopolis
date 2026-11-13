@@ -263,6 +263,9 @@ test.describe('Isopolis', () => {
       c.ui.windows.closeAll();
       c.ui.dialogs.closeAll();
       c.settings.set('dayNight', false);
+      // The city keeps running through this test. Without this the January budget review can open
+      // in the middle of the view, cover the screenshots and take the mouse wheel events below.
+      c.settings.set('autoBudget', true);
     });
     await lookAt(page, 64, 62, 14);
     await shot(page, '05-demo-city-overview');

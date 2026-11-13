@@ -3,7 +3,7 @@
  * and era, plus construction sites and an abandoned look. Model space: footprint centred on
  * the origin, ground at Y = 0, one unit per tile.
  */
-import { GeoBuilder, mixColor, shade, type V3 } from '@core/render';
+import { GeoBuilder, MATERIAL, NATURE, ZONES, mixColor, shade, type V3 } from '@core/render';
 import type { Structure } from '@core/grid';
 import { S_ABANDONED, S_CONSTRUCTING } from '@core/grid';
 import { MAX_STAGE, STAGE_FOOTPRINT, classOfKey, unpackVariant } from '../config';
@@ -174,7 +174,7 @@ function house(g: GeoBuilder, st: Style, ox: number, oz: number, shape: number):
     if (st.era >= 1) pool(g, ox + 0.22, oz + 0.33, 0.2, 0.12);
     else tree(g, ox + 0.32, oz + 0.32, 0.8);
   } else if (st.tier === 1) {
-    g.boxC(ox, GROUND, oz + 0.42, 0.8, 0.05, 0.05, 0x4c8a42);
+    g.boxC(ox, GROUND, oz + 0.42, 0.8, 0.05, 0.05, NATURE.hedge);
   }
 }
 
@@ -238,7 +238,7 @@ function apartments(g: GeoBuilder, st: Style, ox: number, oz: number, shape: num
       block(g, st, ox, oz - 0.55, 1.6, 0.46, y, 0.72, { cols: 7 });
       block(g, st, ox - 0.57, oz + 0.2, 0.46, 1.04, y, 0.72, { cols: 4, seed: 2 });
       block(g, st, ox + 0.57, oz + 0.2, 0.46, 1.04, y, 0.72, { cols: 4, seed: 4 });
-      g.boxC(ox, GROUND, oz + 0.2, 0.62, 0.015, 0.9, st.aband ? 0x6f6a5c : 0x6aa85a);
+      g.boxC(ox, GROUND, oz + 0.2, 0.62, 0.015, 0.9, st.aband ? ZONES.abandHedge : NATURE.lawn);
       if (st.era === 0) {
         g.gable(ox, y + 0.72, oz - 0.55, 1.66, 0.2, 0.5, st.roof, 'x');
         g.gable(ox - 0.57, y + 0.72, oz + 0.2, 0.5, 0.2, 1.08, st.roof, 'z');
@@ -343,7 +343,7 @@ function highrise(g: GeoBuilder, st: Style, shape: number): void {
 
 function shop(g: GeoBuilder, st: Style, ox: number, oz: number, shape: number): void {
   const y = GROUND;
-  const awnB = mixColor(st.accent, 0xffffff, 0.75);
+  const awnB = mixColor(st.accent, MATERIAL.white, 0.75);
   switch (shape) {
     case 0: {
       block(g, st, ox, oz - 0.06, 0.7, 0.55, y, 0.34, { rows: 1, cols: 3 });
@@ -353,35 +353,35 @@ function shop(g: GeoBuilder, st: Style, ox: number, oz: number, shape: number): 
       break;
     }
     case 1: {
-      block(g, st, ox, oz - 0.05, 0.6, 0.4, y, 0.26, { rows: 1, cols: 4, wall: 0xd8d4cc });
-      g.cylinder(ox - 0.3, y, oz - 0.05, 0.2, 0.26, 0xd8d4cc, { segments: 8 });
-      g.cylinder(ox + 0.3, y, oz - 0.05, 0.2, 0.26, 0xd8d4cc, { segments: 8 });
+      block(g, st, ox, oz - 0.05, 0.6, 0.4, y, 0.26, { rows: 1, cols: 4, wall: ZONES.commercial.render });
+      g.cylinder(ox - 0.3, y, oz - 0.05, 0.2, 0.26, ZONES.commercial.render, { segments: 8 });
+      g.cylinder(ox + 0.3, y, oz - 0.05, 0.2, 0.26, ZONES.commercial.render, { segments: 8 });
       g.box(ox - 0.2, y + 0.26, oz - 0.06, 0.4, 0.1, 0.03, shade(st.sign || st.accent, 0.8), { glow: st.sign || undefined });
-      g.boxC(ox, GROUND, oz + 0.35, 0.7, 0.008, 0.2, 0x5a5a5a);
+      g.boxC(ox, GROUND, oz + 0.35, 0.7, 0.008, 0.2, MATERIAL.asphaltWorn);
       break;
     }
     case 2: {
       block(g, st, ox - 0.18, oz - 0.06, 0.34, 0.55, y, 0.36, { rows: 1, cols: 2 });
       block(g, st, ox + 0.18, oz - 0.06, 0.34, 0.55, y, 0.3, { rows: 1, cols: 2, wall: st.wall2, seed: 4 });
       awning(g, ox - 0.34, ox - 0.02, oz + 0.215, y + 0.2, 0.11, st.accent, awnB);
-      awning(g, ox + 0.02, ox + 0.34, oz + 0.215, y + 0.19, 0.11, 0xd04a3a, 0xf2e6d8);
+      awning(g, ox + 0.02, ox + 0.34, oz + 0.215, y + 0.19, 0.11, ZONES.commercial.awning, ZONES.commercial.awningStripe);
       break;
     }
     default: {
       block(g, st, ox, oz - 0.22, 0.36, 0.3, y, 0.28, { rows: 1, cols: 2 });
-      for (const px of [-0.3, 0.3]) g.box(ox + px - 0.02, y, oz + 0.12, 0.04, 0.32, 0.04, 0xcfcfcf);
+      for (const px of [-0.3, 0.3]) g.box(ox + px - 0.02, y, oz + 0.12, 0.04, 0.32, 0.04, MATERIAL.pole);
       g.boxC(ox, y + 0.32, oz + 0.14, 0.72, 0.04, 0.36, st.accent, { glow: st.sign || undefined });
-      g.boxC(ox, GROUND, oz + 0.14, 0.72, 0.006, 0.42, 0x4f4f4f);
+      g.boxC(ox, GROUND, oz + 0.14, 0.72, 0.006, 0.42, MATERIAL.asphalt);
     }
   }
 }
 
 function shopRow(g: GeoBuilder, st: Style, ox: number, oz: number, shape: number): void {
   const y = GROUND;
-  const awnB = mixColor(st.accent, 0xffffff, 0.7);
+  const awnB = mixColor(st.accent, MATERIAL.white, 0.7);
   switch (shape) {
     case 0: {
-      g.boxC(ox, y, oz, 0.82, 0.2, 0.62, shade(st.wall, 0.9), { top: st.flat, glow: st.glow ? 0xffe7b0 : undefined });
+      g.boxC(ox, y, oz, 0.82, 0.2, 0.62, shade(st.wall, 0.9), { top: st.flat, glow: st.glow ? ZONES.commercial.floorGlow : undefined });
       block(g, st, ox, oz, 0.82, 0.62, y + 0.2, 0.38, { rows: 2, cols: 4 });
       parapet(g, ox, y + 0.58, oz, 0.82, 0.62, st.trim);
       awning(g, ox - 0.4, ox + 0.4, oz + 0.31, y + 0.2, 0.12, st.accent, awnB);
@@ -403,7 +403,7 @@ function shopRow(g: GeoBuilder, st: Style, ox: number, oz: number, shape: number
     default: {
       block(g, st, ox - 0.26, oz, 0.3, 0.7, y, 0.55, { rows: 3, cols: 2 });
       block(g, st, ox + 0.26, oz, 0.3, 0.7, y, 0.55, { rows: 3, cols: 2, wall: st.wall2, seed: 6 });
-      g.gable(ox, y + 0.45, oz, 0.22, 0.1, 0.7, 0x9fd3e6, 'z');
+      g.gable(ox, y + 0.45, oz, 0.22, 0.1, 0.7, MATERIAL.glassSky, 'z');
       g.boxC(ox, y, oz + 0.3, 0.22, 0.012, 0.1, st.accent, { glow: st.sign || undefined });
     }
   }
@@ -422,9 +422,9 @@ function offices(g: GeoBuilder, st: Style, ox: number, oz: number, shape: number
     }
     case 1: {
       block(g, st, ox, oz - 0.15, 1.7, 1.2, y, 0.5, { rows: 2, cols: 8 });
-      g.gable(ox, y + 0.5, oz - 0.15, 1.2, 0.16, 0.3, 0x9fd3e6, 'x');
+      g.gable(ox, y + 0.5, oz - 0.15, 1.2, 0.16, 0.3, MATERIAL.glassSky, 'x');
       for (const sx of [-0.55, 0.55]) sign(g, ox + sx, y + 0.3, oz + 0.45, 0.36, 0.1, shade(st.sign || st.accent, 0.8), st.sign);
-      g.boxC(ox, GROUND, oz + 0.75, 1.7, 0.006, 0.36, 0x4f4f4f);
+      g.boxC(ox, GROUND, oz + 0.75, 1.7, 0.006, 0.36, MATERIAL.asphalt);
       break;
     }
     case 2: {
@@ -435,12 +435,12 @@ function offices(g: GeoBuilder, st: Style, ox: number, oz: number, shape: number
       break;
     }
     default: {
-      g.boxC(ox, GROUND, oz, 1.8, 0.01, 1.8, 0xc9c3b6);
+      g.boxC(ox, GROUND, oz, 1.8, 0.01, 1.8, MATERIAL.concreteLight);
       block(g, st, ox - 0.2, oz - 0.2, 1.1, 1.1, y, 1.5, { cols: 5 });
       g.boxC(ox - 0.2, y + 1.5, oz - 0.2, 1.15, 0.08, 1.15, st.accent, { glow: st.sign ? st.accent : undefined });
       if (!st.aband) {
-        g.cylinder(ox + 0.55, GROUND, oz + 0.55, 0.2, 0.05, 0xb8b2a6, { segments: 8 });
-        g.cylinder(ox + 0.55, GROUND + 0.05, oz + 0.55, 0.15, 0.02, 0x5cb8e0, { segments: 8 });
+        g.cylinder(ox + 0.55, GROUND, oz + 0.55, 0.2, 0.05, MATERIAL.stoneGrey, { segments: 8 });
+        g.cylinder(ox + 0.55, GROUND + 0.05, oz + 0.55, 0.15, 0.02, NATURE.poolLight, { segments: 8 });
       }
     }
   }
@@ -455,7 +455,7 @@ function officeTower(g: GeoBuilder, st: Style, ox: number, oz: number, shape: nu
       break;
     }
     case 1: {
-      g.boxC(ox, y, oz, 1.7, 0.4, 1.7, shade(st.wall2, 0.9), { top: st.flat, glow: st.glow ? 0xffe7b0 : undefined });
+      g.boxC(ox, y, oz, 1.7, 0.4, 1.7, shade(st.wall2, 0.9), { top: st.flat, glow: st.glow ? ZONES.commercial.floorGlow : undefined });
       block(g, st, ox, oz, 0.95, 0.95, y + 0.4, 2.6, { cols: 4 });
       antenna(g, ox, y + 3.0, oz, 0.5);
       break;
@@ -528,22 +528,22 @@ function shed(g: GeoBuilder, st: Style, ox: number, oz: number, shape: number, _
     }
     case 1: {
       block(g, st, ox, oz, 0.76, 0.6, y, 0.26, { rows: 1, cols: 3 });
-      sawtooth(g, ox - 0.38, ox + 0.38, oz - 0.3, oz + 0.3, y + 0.26, 3, st.roof, 0x9fb8c8, st.glow ? 0xffe2a8 : 0);
+      sawtooth(g, ox - 0.38, ox + 0.38, oz - 0.3, oz + 0.3, y + 0.26, 3, st.roof, ZONES.industrial.skylight, st.glow ? ZONES.industrial.skylightGlow : 0);
       break;
     }
     case 2: {
       block(g, st, ox - 0.18, oz - 0.18, 0.4, 0.4, y, 0.26, { rows: 1, cols: 2 });
       g.gable(ox - 0.18, y + 0.26, oz - 0.18, 0.44, 0.1, 0.44, st.roof, 'z');
-      const crates = [st.accent, 0x8a6a45, 0x5a7a9a, st.accent];
+      const crates = [st.accent, ZONES.industrial.crate, ZONES.industrial.crateBlue, st.accent];
       crates.forEach((c, k) => g.boxC(ox + 0.12 + (k % 2) * 0.16, GROUND, oz + 0.1 + (k >> 1) * 0.18, 0.13, 0.12 + (k % 3) * 0.04, 0.13, c));
-      g.box(ox - 0.45, GROUND, oz + 0.43, 0.9, 0.08, 0.015, 0x8c8c8c);
+      g.box(ox - 0.45, GROUND, oz + 0.43, 0.9, 0.08, 0.015, ZONES.industrial.rail);
       break;
     }
     default: {
       block(g, st, ox, oz - 0.1, 0.8, 0.52, y, 0.34, { rows: 1, cols: 3 });
       parapet(g, ox, y + 0.34, oz - 0.1, 0.8, 0.52, st.roof);
       g.box(ox - 0.3, y, oz + 0.16, 0.6, 0.08, 0.1, shade(st.wall, 0.8));
-      g.box(ox + 0.05, GROUND, oz + 0.3, 0.32, 0.14, 0.12, 0xe8e8e8);
+      g.box(ox + 0.05, GROUND, oz + 0.3, 0.32, 0.14, 0.12, ZONES.industrial.trailer);
       g.box(ox - 0.1, GROUND, oz + 0.3, 0.13, 0.12, 0.12, st.accent);
     }
   }
@@ -555,13 +555,13 @@ function smallFactory(g: GeoBuilder, st: Style, ox: number, oz: number, shape: n
     case 0: {
       block(g, st, ox - 0.05, oz, 0.7, 0.6, y, 0.4, { rows: 2, cols: 4 });
       g.gable(ox - 0.05, y + 0.4, oz, 0.76, 0.16, 0.66, st.roof, 'x');
-      smokestack(g, tops, ox + 0.36, oz - 0.32, 0.06, 0.95, 0x8a6a5a);
+      smokestack(g, tops, ox + 0.36, oz - 0.32, 0.06, 0.95, ZONES.industrial.stack);
       break;
     }
     case 1: {
       block(g, st, ox - 0.15, oz, 0.5, 0.62, y, 0.4, { rows: 2, cols: 3 });
       parapet(g, ox - 0.15, y + 0.4, oz, 0.5, 0.62, st.roof);
-      tank(g, ox + 0.27, oz - 0.1, 0.16, 0.7, 0xc8c4bc);
+      tank(g, ox + 0.27, oz - 0.1, 0.16, 0.7, ZONES.industrial.tankWarm);
       g.box(ox + 0.1, y + 0.38, oz - 0.13, 0.17, 0.05, 0.05, st.accent);
       break;
     }
@@ -570,13 +570,13 @@ function smallFactory(g: GeoBuilder, st: Style, ox: number, oz: number, shape: n
       parapet(g, ox, y + 0.36, oz - 0.18, 0.72, 0.4, st.roof);
       tank(g, ox - 0.18, oz + 0.24, 0.13, 0.26, st.accent);
       tank(g, ox + 0.18, oz + 0.24, 0.13, 0.26, st.accent);
-      smokestack(g, tops, ox + 0.28, oz - 0.3, 0.045, 0.7, 0x7a7a7a, y + 0.36);
+      smokestack(g, tops, ox + 0.28, oz - 0.3, 0.045, 0.7, ZONES.industrial.stackGrey, y + 0.36);
       break;
     }
     default: {
       block(g, st, ox, oz + 0.02, 0.76, 0.56, y, 0.32, { rows: 1, cols: 4 });
-      sawtooth(g, ox - 0.38, ox + 0.38, oz - 0.26, oz + 0.3, y + 0.32, 3, st.roof, 0x9fb8c8, st.glow ? 0xffe2a8 : 0);
-      smokestack(g, tops, ox - 0.32, oz - 0.36, 0.055, 0.85, 0x9a5b3a);
+      sawtooth(g, ox - 0.38, ox + 0.38, oz - 0.26, oz + 0.3, y + 0.32, 3, st.roof, ZONES.industrial.skylight, st.glow ? ZONES.industrial.skylightGlow : 0);
+      smokestack(g, tops, ox - 0.32, oz - 0.36, 0.055, 0.85, ZONES.industrial.stackRust);
     }
   }
 }
@@ -586,33 +586,33 @@ function factory(g: GeoBuilder, st: Style, ox: number, oz: number, shape: number
   switch (shape) {
     case 0: {
       block(g, st, ox, oz + 0.1, 1.6, 1.2, y, 0.55, { rows: 2, cols: 7 });
-      sawtooth(g, ox - 0.8, ox + 0.8, oz - 0.5, oz + 0.7, y + 0.55, 5, st.roof, 0x9fb8c8, st.glow ? 0xffe2a8 : 0);
-      smokestack(g, tops, ox - 0.55, oz - 0.7, 0.09, 1.4, 0x8a6a5a);
-      smokestack(g, tops, ox - 0.25, oz - 0.7, 0.09, 1.25, 0x8a6a5a);
+      sawtooth(g, ox - 0.8, ox + 0.8, oz - 0.5, oz + 0.7, y + 0.55, 5, st.roof, ZONES.industrial.skylight, st.glow ? ZONES.industrial.skylightGlow : 0);
+      smokestack(g, tops, ox - 0.55, oz - 0.7, 0.09, 1.4, ZONES.industrial.stack);
+      smokestack(g, tops, ox - 0.25, oz - 0.7, 0.09, 1.25, ZONES.industrial.stack);
       break;
     }
     case 1: {
-      const c = st.aband ? 0x7a756c : 0xd8d4cc;
+      const c = st.aband ? ZONES.abandWall : ZONES.industrial.tank;
       tank(g, ox - 0.42, oz - 0.42, 0.3, 0.5, c);
       tank(g, ox + 0.42, oz - 0.42, 0.3, 0.5, c);
       tank(g, ox - 0.42, oz + 0.3, 0.3, 0.5, st.accent);
       block(g, st, ox + 0.45, oz + 0.4, 0.6, 0.5, y, 0.36, { rows: 2, cols: 3 });
-      pipeRun(g, ox - 0.42, ox + 0.42, oz - 0.05, 0.4, 0x8a8f96);
-      smokestack(g, tops, ox + 0.75, oz + 0.05, 0.06, 1.0, 0x7a7a7a);
+      pipeRun(g, ox - 0.42, ox + 0.42, oz - 0.05, 0.4, MATERIAL.steel);
+      smokestack(g, tops, ox + 0.75, oz + 0.05, 0.06, 1.0, ZONES.industrial.stackGrey);
       break;
     }
     case 2: {
-      for (let k = 0; k < 3; k++) tank(g, ox - 0.5 + k * 0.48, oz - 0.45, 0.22, 1.2, k === 1 ? st.accent : 0xc4bfb4);
+      for (let k = 0; k < 3; k++) tank(g, ox - 0.5 + k * 0.48, oz - 0.45, 0.22, 1.2, k === 1 ? st.accent : ZONES.industrial.tankWarm);
       block(g, st, ox + 0.1, oz + 0.4, 1.4, 0.7, y, 0.5, { rows: 2, cols: 6 });
       g.gable(ox + 0.1, y + 0.5, oz + 0.4, 1.46, 0.16, 0.76, st.roof, 'x');
-      g.quad([ox + 0.48, y + 1.3, oz - 0.47], [ox + 0.4, y + 1.3, oz - 0.47], [ox + 0.4, y + 0.5, oz + 0.1], [ox + 0.48, y + 0.5, oz + 0.1], 0x6a6a6a);
+      g.quad([ox + 0.48, y + 1.3, oz - 0.47], [ox + 0.4, y + 1.3, oz - 0.47], [ox + 0.4, y + 0.5, oz + 0.1], [ox + 0.48, y + 0.5, oz + 0.1], ZONES.industrial.conveyor);
       break;
     }
     default: {
       block(g, st, ox - 0.1, oz + 0.15, 1.5, 0.9, y, 0.7, { rows: 2, cols: 6 });
       g.gable(ox - 0.1, y + 0.7, oz + 0.15, 1.56, 0.26, 0.96, st.roof, 'x');
-      smokestack(g, tops, ox + 0.6, oz - 0.6, 0.12, 1.6, 0x6a5a50);
-      g.pyramid(ox - 0.55, GROUND, oz - 0.6, 0.6, 0.3, 0.5, 0x4a4440);
+      smokestack(g, tops, ox + 0.6, oz - 0.6, 0.12, 1.6, ZONES.industrial.stackDark);
+      g.pyramid(ox - 0.55, GROUND, oz - 0.6, 0.6, 0.3, 0.5, MATERIAL.soot);
     }
   }
 }
@@ -621,37 +621,37 @@ function plant(g: GeoBuilder, st: Style, ox: number, oz: number, shape: number, 
   const y = GROUND;
   switch (shape) {
     case 0: {
-      g.cylinder(ox - 0.35, y, oz - 0.35, 0.55, 1.3, st.aband ? 0x8a867e : 0xcfcac0, { segments: 10, rTop: 0.38 });
+      g.cylinder(ox - 0.35, y, oz - 0.35, 0.55, 1.3, st.aband ? ZONES.industrial.siloAband : ZONES.industrial.silo, { segments: 10, rTop: 0.38 });
       block(g, st, ox + 0.4, oz + 0.35, 0.9, 0.9, y, 0.6, { rows: 2, cols: 4 });
       parapet(g, ox + 0.4, y + 0.6, oz + 0.35, 0.9, 0.9, st.roof);
-      smokestack(g, tops, ox + 0.7, oz - 0.6, 0.08, 1.8, 0x8a6a5a);
+      smokestack(g, tops, ox + 0.7, oz - 0.6, 0.08, 1.8, ZONES.industrial.stack);
       break;
     }
     case 1: {
-      for (let k = 0; k < 3; k++) g.cylinder(ox - 0.55 + k * 0.3, y, oz - 0.45, 0.1, 1.6 - k * 0.2, 0xb8bcc2, { segments: 6 });
+      for (let k = 0; k < 3; k++) g.cylinder(ox - 0.55 + k * 0.3, y, oz - 0.45, 0.1, 1.6 - k * 0.2, MATERIAL.steelPale, { segments: 6 });
       tank(g, ox + 0.45, oz - 0.4, 0.28, 0.45, st.accent);
-      tank(g, ox + 0.45, oz + 0.35, 0.28, 0.45, 0xd8d4cc);
+      tank(g, ox + 0.45, oz + 0.35, 0.28, 0.45, ZONES.industrial.tank);
       block(g, st, ox - 0.4, oz + 0.45, 0.8, 0.5, y, 0.35, { rows: 1, cols: 4 });
-      pipeRun(g, ox - 0.55, ox + 0.45, oz - 0.05, 0.55, 0x8a8f96);
-      smokestack(g, tops, ox - 0.05, oz - 0.75, 0.05, 2.0, 0x9a3a2a);
+      pipeRun(g, ox - 0.55, ox + 0.45, oz - 0.05, 0.55, MATERIAL.steel);
+      smokestack(g, tops, ox - 0.05, oz - 0.75, 0.05, 2.0, ZONES.industrial.stackRed);
       break;
     }
     case 2: {
       block(g, st, ox, oz + 0.15, 1.7, 1.3, y, 0.9, { rows: 3, cols: 7 });
-      sawtooth(g, ox - 0.85, ox + 0.85, oz - 0.5, oz + 0.8, y + 0.9, 5, st.roof, 0x9fb8c8, st.glow ? 0xffe2a8 : 0);
-      for (let k = 0; k < 3; k++) smokestack(g, tops, ox - 0.6 + k * 0.6, oz - 0.75, 0.09, 1.8, 0x8a6a5a);
+      sawtooth(g, ox - 0.85, ox + 0.85, oz - 0.5, oz + 0.8, y + 0.9, 5, st.roof, ZONES.industrial.skylight, st.glow ? ZONES.industrial.skylightGlow : 0);
+      for (let k = 0; k < 3; k++) smokestack(g, tops, ox - 0.6 + k * 0.6, oz - 0.75, 0.09, 1.8, ZONES.industrial.stack);
       break;
     }
     default: {
       for (let k = 0; k < 4; k++) {
         const x = ox - 0.45 + (k % 2) * 0.9;
         const z = oz - 0.45 + (k >> 1) * 0.6;
-        g.cylinder(x, y, z, 0.24, 0.32, k % 2 ? st.accent : 0xe2ded6, { segments: 8 });
-        g.cylinder(x, y + 0.32, z, 0.24, 0.2, k % 2 ? st.accent : 0xe2ded6, { segments: 8, rTop: 0.05 });
+        g.cylinder(x, y, z, 0.24, 0.32, k % 2 ? st.accent : ZONES.industrial.tankWhite, { segments: 8 });
+        g.cylinder(x, y + 0.32, z, 0.24, 0.2, k % 2 ? st.accent : ZONES.industrial.tankWhite, { segments: 8, rTop: 0.05 });
       }
-      pipeRun(g, ox - 0.45, ox + 0.45, oz - 0.15, 0.62, 0x8a8f96);
+      pipeRun(g, ox - 0.45, ox + 0.45, oz - 0.15, 0.62, MATERIAL.steel);
       block(g, st, ox, oz + 0.6, 1.4, 0.45, y, 0.4, { rows: 1, cols: 6 });
-      smokestack(g, tops, ox + 0.75, oz + 0.1, 0.06, 1.5, 0x7a7a7a);
+      smokestack(g, tops, ox + 0.75, oz + 0.1, 0.06, 1.5, ZONES.industrial.stackGrey);
     }
   }
 }
@@ -661,36 +661,36 @@ function complex(g: GeoBuilder, st: Style, shape: number, tops: V3[] | null): vo
   switch (shape) {
     case 0: {
       block(g, st, 0, 0.5, 2.5, 1.3, y, 1.0, { rows: 3, cols: 10 });
-      sawtooth(g, -1.25, 1.25, -0.15, 1.15, y + 1.0, 6, st.roof, 0x9fb8c8, st.glow ? 0xffe2a8 : 0);
-      for (let k = 0; k < 3; k++) smokestack(g, tops, -0.9 + k * 0.9, -0.85, 0.12, 2.4, 0x8a6a5a);
+      sawtooth(g, -1.25, 1.25, -0.15, 1.15, y + 1.0, 6, st.roof, ZONES.industrial.skylight, st.glow ? ZONES.industrial.skylightGlow : 0);
+      for (let k = 0; k < 3; k++) smokestack(g, tops, -0.9 + k * 0.9, -0.85, 0.12, 2.4, ZONES.industrial.stack);
       tank(g, 1.05, -0.9, 0.3, 0.5, st.accent);
       break;
     }
     case 1: {
-      g.cylinder(-0.6, y, -0.5, 0.45, 2.0, 0x5a504a, { segments: 10, rTop: 0.32 });
-      g.cylinder(-0.6, y + 2.0, -0.5, 0.32, 0.4, 0x4a4440, { segments: 10, rTop: 0.12 });
+      g.cylinder(-0.6, y, -0.5, 0.45, 2.0, ZONES.industrial.coolingTower, { segments: 10, rTop: 0.32 });
+      g.cylinder(-0.6, y + 2.0, -0.5, 0.32, 0.4, MATERIAL.soot, { segments: 10, rTop: 0.12 });
       block(g, st, 0.5, 0.4, 1.6, 1.6, y, 0.9, { rows: 3, cols: 7 });
       g.gable(0.5, y + 0.9, 0.4, 1.66, 0.3, 1.66, st.roof, 'x');
-      smokestack(g, tops, 1.1, -1.0, 0.11, 2.6, 0x8a6a5a);
-      smokestack(g, tops, -0.6, -0.5, 0.12, 0.5, 0x4a4440, y + 2.4);
-      pipeRun(g, -0.2, 0.5, -0.5, 1.2, 0x8a8f96);
+      smokestack(g, tops, 1.1, -1.0, 0.11, 2.6, ZONES.industrial.stack);
+      smokestack(g, tops, -0.6, -0.5, 0.12, 0.5, MATERIAL.soot, y + 2.4);
+      pipeRun(g, -0.2, 0.5, -0.5, 1.2, MATERIAL.steel);
       break;
     }
     case 2: {
-      for (let k = 0; k < 6; k++) g.cylinder(-1.0 + (k % 3) * 0.45, y, -0.8 + Math.floor(k / 3) * 0.5, 0.12, 2.2 - (k % 3) * 0.4, 0xb8bcc2, { segments: 6 });
-      for (let k = 0; k < 4; k++) tank(g, 0.55 + (k % 2) * 0.6, -0.7 + (k >> 1) * 0.75, 0.27, 0.5, k % 2 ? st.accent : 0xe2ded6);
+      for (let k = 0; k < 6; k++) g.cylinder(-1.0 + (k % 3) * 0.45, y, -0.8 + Math.floor(k / 3) * 0.5, 0.12, 2.2 - (k % 3) * 0.4, MATERIAL.steelPale, { segments: 6 });
+      for (let k = 0; k < 4; k++) tank(g, 0.55 + (k % 2) * 0.6, -0.7 + (k >> 1) * 0.75, 0.27, 0.5, k % 2 ? st.accent : ZONES.industrial.tankWhite);
       block(g, st, -0.4, 0.95, 1.6, 0.6, y, 0.45, { rows: 1, cols: 7 });
-      pipeRun(g, -1.0, 1.15, 0.2, 0.7, 0x8a8f96);
-      smokestack(g, tops, -1.2, 1.15, 0.05, 2.8, 0x9a3a2a);
+      pipeRun(g, -1.0, 1.15, 0.2, 0.7, MATERIAL.steel);
+      smokestack(g, tops, -1.2, 1.15, 0.05, 2.8, ZONES.industrial.stackRed);
       break;
     }
     default: {
-      g.cylinder(-0.7, y, -0.6, 0.6, 1.6, st.aband ? 0x8a867e : 0xcfcac0, { segments: 10, rTop: 0.42 });
-      g.cylinder(0.6, y, -0.6, 0.6, 1.6, st.aband ? 0x8a867e : 0xcfcac0, { segments: 10, rTop: 0.42 });
+      g.cylinder(-0.7, y, -0.6, 0.6, 1.6, st.aband ? ZONES.industrial.siloAband : ZONES.industrial.silo, { segments: 10, rTop: 0.42 });
+      g.cylinder(0.6, y, -0.6, 0.6, 1.6, st.aband ? ZONES.industrial.siloAband : ZONES.industrial.silo, { segments: 10, rTop: 0.42 });
       block(g, st, 0, 0.75, 2.4, 1.0, y, 0.8, { rows: 2, cols: 9 });
       parapet(g, 0, y + 0.8, 0.75, 2.4, 1.0, st.roof);
-      smokestack(g, tops, 1.15, 0.3, 0.1, 2.2, 0x8a6a5a);
-      smokestack(g, tops, -1.15, 0.3, 0.1, 2.0, 0x8a6a5a);
+      smokestack(g, tops, 1.15, 0.3, 0.1, 2.2, ZONES.industrial.stack);
+      smokestack(g, tops, -1.15, 0.3, 0.1, 2.0, ZONES.industrial.stack);
     }
   }
 }
@@ -702,21 +702,21 @@ const STAGE_HEIGHT = [0, 0.32, 0.6, 0.9, 2.1, 4.0];
 
 function construction(g: GeoBuilder, spec: BuildingSpec): void {
   const size = spec.size;
-  lot(g, size, 0x9a8f7c);
+  lot(g, size, MATERIAL.siteGround);
   const w = size * 0.78;
   const H = STAGE_HEIGHT[spec.stage] ?? 0.4;
-  g.boxC(0, GROUND, 0, w, 0.05, w, 0xb8b2a6);
+  g.boxC(0, GROUND, 0, w, 0.05, w, MATERIAL.siteFill);
   const fh = Math.max(0.18, H * 0.45);
   const post = 0.05;
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      g.boxC((sx * (w - post)) / 2, GROUND + 0.05, (sz * (w - post)) / 2, post, fh, post, 0xa8a49c);
+      g.boxC((sx * (w - post)) / 2, GROUND + 0.05, (sz * (w - post)) / 2, post, fh, post, MATERIAL.concrete);
     }
   }
   const floors = Math.max(1, Math.round(fh / (FLOOR * 1.5)));
-  for (let f = 1; f <= floors; f++) g.boxC(0, GROUND + 0.05 + (fh * f) / floors - 0.03, 0, w, 0.03, w, 0xa8a49c);
+  for (let f = 1; f <= floors; f++) g.boxC(0, GROUND + 0.05 + (fh * f) / floors - 0.03, 0, w, 0.03, w, MATERIAL.concrete);
   g.scaffold(w + 0.08, Math.max(0.3, H * 0.6), w + 0.08);
   if (size >= 2) crane(g, w / 2 - 0.05, -w / 2 + 0.05, H * 0.9 + 0.6, size * 0.9);
-  g.boxC(-w / 2 + 0.12, GROUND, w / 2 - 0.1, 0.16, 0.06, 0.1, 0x8a6a45);
-  g.boxC(-w / 2 + 0.12, GROUND + 0.06, w / 2 - 0.1, 0.12, 0.04, 0.08, 0x9a7a55);
+  g.boxC(-w / 2 + 0.12, GROUND, w / 2 - 0.1, 0.16, 0.06, 0.1, ZONES.siteHut);
+  g.boxC(-w / 2 + 0.12, GROUND + 0.06, w / 2 - 0.1, 0.12, 0.04, 0.08, ZONES.siteHutRoof);
 }

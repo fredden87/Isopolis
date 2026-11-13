@@ -6,25 +6,40 @@
 import type { Material } from 'three';
 import type { ClientCore } from '@core/client';
 import type { ClientWorld } from '@core/client';
-import { SURFACE_RUBBLE, WATER_FRESH, WATER_NONE, WATER_SALT } from '@core/grid';
-import { HEIGHT_STEP, mixColor, shade, terrainDiagonal, type ChunkContext, type Emitter, type GeoBuilder, type V3 } from '@core/render';
+import { CHUNK, SURFACE_RUBBLE, WATER_FRESH, WATER_NONE, WATER_SALT } from '@core/grid';
+import {
+  glslColor,
+  HEIGHT_STEP,
+  mixColor,
+  RUBBLE,
+  shade,
+  terrainDiagonal,
+  TERRAIN,
+  TREES,
+  WATER,
+  WAVE_AMPLITUDE,
+  type ChunkContext,
+  type Emitter,
+  type GeoBuilder,
+  type V3,
+} from '@core/render';
 import { hash01 } from '@core/tick';
 
 type Geometry = ReturnType<GeoBuilder['build']>;
 
-const GRASS_LUSH = 0x67a64c;
-const GRASS_MID = 0x8db35b;
-const GRASS_DRY = 0xa9a66f;
-const ALPINE = 0x948d7d;
-const SNOW = 0xeef2f4;
-const ROCK = 0x847a6b;
-const CLIFF = 0x6f6558;
-const SAND = 0xdcc893;
-const WET_SAND = 0xbfae7e;
-const BED_DEEP = 0x3f5e5c;
-const RUBBLE_GROUND = 0x7b7266;
-const FOREST_FLOOR = 0x4f7a39;
-const SKIRT = 0x5b4b3a;
+const GRASS_LUSH = TERRAIN.grassLush;
+const GRASS_MID = TERRAIN.grassMid;
+const GRASS_DRY = TERRAIN.grassDry;
+const ALPINE = TERRAIN.alpine;
+const SNOW = TERRAIN.snow;
+const ROCK = TERRAIN.rock;
+const CLIFF = TERRAIN.cliff;
+const SAND = TERRAIN.sand;
+const WET_SAND = TERRAIN.wetSand;
+const BED_DEEP = TERRAIN.bedDeep;
+const RUBBLE_GROUND = TERRAIN.rubbleGround;
+const FOREST_FLOOR = TERRAIN.forestFloor;
+const SKIRT = TERRAIN.skirt;
 
 function groundColor(world: ClientWorld, x: number, y: number): number {
   const i = world.idx(x, y);
@@ -50,9 +65,75 @@ function groundColor(world: ClientWorld, x: number, y: number): number {
   return shade(c, jitter);
 }
 
+// ------------------------------------------------------------------ baked terrain occlusion
+
+/**
+ * Terrain occlusion (GRAPHICS_PLAN 2.3) from the concavity of the height field: how far the
+ * corner lies below the mean of the ring of corners one tile away and of the ring two tiles away,
+ * in height levels. A uniform slope has zero concavity and a ridge a negative one, so only cliff
+ * bases, valley floors and pits darken. The thresholds keep gentle undulation untouched.
+ */
+const AO_RING1 = 0.2;
+const AO_RING1_THRESHOLD = 0.35;
+const AO_RING2 = 0.1;
+const AO_RING2_THRESHOLD = 0.5;
+const AO_TERRAIN_MAX = 0.5;
+/** Occlusion per adjacent footprint tile of a structure (a straight wall touches two, a corner one). */
+const AO_STRUCTURE = 0.14;
+/** Parks and plazas are open: they darken the ground around them much less. */
+const AO_PARK_WEIGHT = 0.35;
+const AO_MAX = 0.6;
+
+const RING: ReadonlyArray<readonly [number, number]> = [
+  [-1, -1],
+  [0, -1],
+  [1, -1],
+  [-1, 0],
+  [1, 0],
+  [-1, 1],
+  [0, 1],
+  [1, 1],
+];
+
+/** Weight 0..1 of the structure on tile (x, y) for the ground occlusion around it (0 = none or off-map). */
+function structureWeight(world: ClientWorld, x: number, y: number): number {
+  if (x < 0 || y < 0 || x >= world.size || y >= world.size) return 0;
+  const s = world.structureAt(world.idx(x, y));
+  if (!s) return 0;
+  return world.defs.get(s.key)?.category === 'park' ? AO_PARK_WEIGHT : 1;
+}
+
+/**
+ * Baked occlusion of the terrain corner (cx, cy), computed from world data only so that it is the
+ * same on both sides of a chunk border.
+ */
+export function cornerOcclusion(world: ClientWorld, cx: number, cy: number): number {
+  const h = world.cornerH(cx, cy);
+  let s1 = 0;
+  let s2 = 0;
+  for (const [dx, dy] of RING) {
+    s1 += world.cornerH(cx + dx, cy + dy);
+    s2 += world.cornerH(cx + dx * 2, cy + dy * 2);
+  }
+  const c1 = s1 / 8 - h;
+  const c2 = s2 / 8 - h;
+  const terrain = Math.min(AO_TERRAIN_MAX, AO_RING1 * Math.max(0, c1 - AO_RING1_THRESHOLD) + AO_RING2 * Math.max(0, c2 - AO_RING2_THRESHOLD));
+  const near =
+    structureWeight(world, cx - 1, cy - 1) + structureWeight(world, cx, cy - 1) + structureWeight(world, cx - 1, cy) + structureWeight(world, cx, cy);
+  const structure = Math.min(1, near * AO_STRUCTURE);
+  return Math.min(AO_MAX, 1 - (1 - terrain) * (1 - structure));
+}
+
+/** Per-corner occlusion of the chunk being built, reused between builds. */
+const cornerAo = new Float32Array((CHUNK + 1) * (CHUNK + 1));
+
 function buildSurface(ctx: ChunkContext): Geometry | null {
   const g = ctx.geo();
   const world = ctx.world;
+  const stride = ctx.x1 - ctx.x0 + 1;
+  for (let y = ctx.y0; y <= ctx.y1; y++) {
+    for (let x = ctx.x0; x <= ctx.x1; x++) cornerAo[(y - ctx.y0) * stride + (x - ctx.x0)] = cornerOcclusion(world, x, y);
+  }
   for (let y = ctx.y0; y < ctx.y1; y++) {
     for (let x = ctx.x0; x < ctx.x1; x++) {
       const hNW = ctx.cornerY(x, y);
@@ -63,22 +144,27 @@ function buildSurface(ctx: ChunkContext): Geometry | null {
       const b: V3 = [x + 1, hNE, y];
       const c: V3 = [x + 1, hSE, y + 1];
       const d: V3 = [x, hSW, y + 1];
+      const k = (y - ctx.y0) * stride + (x - ctx.x0);
+      const oA = cornerAo[k]!;
+      const oB = cornerAo[k + 1]!;
+      const oC = cornerAo[k + stride + 1]!;
+      const oD = cornerAo[k + stride]!;
       const color = groundColor(world, x, y);
       // Two slightly different tones per tile give the ground a faceted, hand-painted look.
       const second = shade(color, 0.97);
       if (terrainDiagonal(hNW, hNE, hSW, hSE)) {
-        g.tri(a, d, c, color);
-        g.tri(a, c, b, second);
+        g.tri(a, d, c, color, 0, [oA, oD, oC]);
+        g.tri(a, c, b, second, 0, [oA, oC, oB]);
       } else {
-        g.tri(a, d, b, color);
-        g.tri(b, d, c, second);
+        g.tri(a, d, b, color, 0, [oA, oD, oB]);
+        g.tri(b, d, c, second, 0, [oB, oD, oC]);
       }
     }
   }
   // Earth skirt along the map edge so the world reads as a solid block.
   const size = world.size;
   const base = -1.4;
-  const band = (top: number, bottom: number): number => mixColor(SKIRT, 0x3e3328, Math.max(0, Math.min(1, (top - bottom) / 4)));
+  const band = (top: number, bottom: number): number => mixColor(SKIRT, TERRAIN.skirtDeep, Math.max(0, Math.min(1, (top - bottom) / 4)));
   for (let x = ctx.x0; x < ctx.x1; x++) {
     if (ctx.y0 === 0) {
       const l = ctx.cornerY(x, 0);
@@ -108,12 +194,12 @@ function buildSurface(ctx: ChunkContext): Geometry | null {
 
 // ------------------------------------------------------------------ water
 
-const SEA_DEEP = 0x245c97;
-const SEA_SHALLOW = 0x3f92bd;
-const FRESH_DEEP = 0x2f7fb0;
-const FRESH_SHALLOW = 0x5aaec9;
-const FOAM = 0xeaf6fa;
-const FALL = 0xd2ecf7;
+const SEA_DEEP = WATER.seaDeep;
+const SEA_SHALLOW = WATER.seaShallow;
+const FRESH_DEEP = WATER.freshDeep;
+const FRESH_SHALLOW = WATER.freshShallow;
+const FOAM = WATER.foam;
+const FALL = WATER.fall;
 
 const waterY = (world: ClientWorld, i: number): number => (world.waterLevel.data[i] ?? 0) * HEIGHT_STEP - 0.05;
 
@@ -131,13 +217,17 @@ function buildWater(ctx: ChunkContext): Geometry | null {
       const depth = (world.waterLevel.data[i] ?? 0) - world.tileMinH(i);
       const t = Math.max(0, Math.min(1, (depth - 1) / 3));
       const base = w === WATER_SALT ? mixColor(SEA_SHALLOW, SEA_DEEP, t) : mixColor(FRESH_SHALLOW, FRESH_DEEP, t);
-      g.quad([x, h, y], [x, h, y + 1], [x + 1, h, y + 1], [x + 1, h, y], shade(base, 0.96 + hash01(x, y, 9) * 0.08));
-      // Shoreline foam: a bright strip along each edge that meets dry land.
+      // No per-tile jitter: the animated noise bands give the surface its variation.
+      g.quad([x, h, y], [x, h, y + 1], [x + 1, h, y + 1], [x + 1, h, y], base);
+      // Lakes and rivers above the sea keep a foam strip along each edge that meets dry land; the
+      // sea shore gets its foam from the city material's stripe at sea level instead.
       const f = h + 0.006;
-      if (y > 0 && !world.isWater(i - size)) g.quad([x, f, y], [x, f, y + foamW], [x + 1, f, y + foamW], [x + 1, f, y], FOAM);
-      if (y < size - 1 && !world.isWater(i + size)) g.quad([x, f, y + 1 - foamW], [x, f, y + 1], [x + 1, f, y + 1], [x + 1, f, y + 1 - foamW], FOAM);
-      if (x > 0 && !world.isWater(i - 1)) g.quad([x, f, y], [x, f, y + 1], [x + foamW, f, y + 1], [x + foamW, f, y], FOAM);
-      if (x < size - 1 && !world.isWater(i + 1)) g.quad([x + 1 - foamW, f, y], [x + 1 - foamW, f, y + 1], [x + 1, f, y + 1], [x + 1, f, y], FOAM);
+      if ((world.waterLevel.data[i] ?? 0) > world.seaLevel) {
+        if (y > 0 && !world.isWater(i - size)) g.quad([x, f, y], [x, f, y + foamW], [x + 1, f, y + foamW], [x + 1, f, y], FOAM);
+        if (y < size - 1 && !world.isWater(i + size)) g.quad([x, f, y + 1 - foamW], [x, f, y + 1], [x + 1, f, y + 1], [x + 1, f, y + 1 - foamW], FOAM);
+        if (x > 0 && !world.isWater(i - 1)) g.quad([x, f, y], [x, f, y + 1], [x + foamW, f, y + 1], [x + foamW, f, y], FOAM);
+        if (x < size - 1 && !world.isWater(i + 1)) g.quad([x + 1 - foamW, f, y], [x + 1 - foamW, f, y + 1], [x + 1, f, y + 1], [x + 1, f, y], FOAM);
+      }
       // Water face on the map edge, so the sea reads as a volume.
       const deep = shade(base, 0.7);
       if (y === 0) g.quad([x + 1, -1.4, 0], [x, -1.4, 0], [x, h, 0], [x + 1, h, 0], deep);
@@ -204,38 +294,38 @@ function species(above: number, r: number): Species {
 function tree(g: GeoBuilder, px: number, ground: number, pz: number, kind: Species, s: number, tone: number): void {
   switch (kind) {
     case 'pine': {
-      const green = mixColor(0x24523a, 0x356b45, tone);
-      g.cylinder(px, ground, pz, 0.03 * s, 0.2 * s, 0x5e4330, { segments: 4 });
+      const green = mixColor(TREES.pine.dark, TREES.pine.light, tone);
+      g.cylinder(px, ground, pz, 0.03 * s, 0.2 * s, TREES.pine.trunk, { segments: 4 });
       g.cylinder(px, ground + 0.12 * s, pz, 0.16 * s, 0.3 * s, green, { segments: 6, rTop: 0 });
       g.cylinder(px, ground + 0.3 * s, pz, 0.12 * s, 0.28 * s, shade(green, 1.08), { segments: 6, rTop: 0 });
       g.cylinder(px, ground + 0.47 * s, pz, 0.08 * s, 0.24 * s, shade(green, 1.16), { segments: 5, rTop: 0 });
       break;
     }
     case 'fir': {
-      const green = mixColor(0x2f6340, 0x44804a, tone);
-      g.cylinder(px, ground, pz, 0.035 * s, 0.14 * s, 0x6b4a2f, { segments: 4 });
+      const green = mixColor(TREES.fir.dark, TREES.fir.light, tone);
+      g.cylinder(px, ground, pz, 0.035 * s, 0.14 * s, TREES.fir.trunk, { segments: 4 });
       g.cylinder(px, ground + 0.1 * s, pz, 0.22 * s, 0.34 * s, green, { segments: 7, rTop: 0 });
       g.cylinder(px, ground + 0.3 * s, pz, 0.15 * s, 0.3 * s, shade(green, 1.1), { segments: 6, rTop: 0 });
       break;
     }
     case 'oak': {
-      const green = mixColor(0x4f8a3c, 0x75a347, tone);
-      g.cylinder(px, ground, pz, 0.045 * s, 0.2 * s, 0x6e4c30, { segments: 4 });
+      const green = mixColor(TREES.oak.dark, TREES.oak.light, tone);
+      g.cylinder(px, ground, pz, 0.045 * s, 0.2 * s, TREES.oak.trunk, { segments: 4 });
       g.cylinder(px, ground + 0.16 * s, pz, 0.2 * s, 0.14 * s, shade(green, 0.92), { segments: 6, rTop: 0.24 * s });
       g.cylinder(px, ground + 0.3 * s, pz, 0.24 * s, 0.1 * s, green, { segments: 6, rTop: 0.17 * s });
       g.cylinder(px, ground + 0.4 * s, pz, 0.17 * s, 0.09 * s, shade(green, 1.1), { segments: 6, rTop: 0 });
       break;
     }
     case 'birch': {
-      const green = mixColor(0x86b85a, 0xa3c766, tone);
-      g.cylinder(px, ground, pz, 0.025 * s, 0.32 * s, 0xe6e1d4, { segments: 4 });
+      const green = mixColor(TREES.birch.dark, TREES.birch.light, tone);
+      g.cylinder(px, ground, pz, 0.025 * s, 0.32 * s, TREES.birch.trunk, { segments: 4 });
       g.cylinder(px, ground + 0.22 * s, pz, 0.12 * s, 0.2 * s, green, { segments: 5, rTop: 0.1 * s });
       g.cylinder(px, ground + 0.42 * s, pz, 0.1 * s, 0.14 * s, shade(green, 1.08), { segments: 5, rTop: 0 });
       break;
     }
     default: {
-      const green = mixColor(0x4a8a3e, 0x62a04a, tone);
-      g.cylinder(px, ground, pz, 0.03 * s, 0.12 * s, 0x6b4a2f, { segments: 4 });
+      const green = mixColor(TREES.poplar.dark, TREES.poplar.light, tone);
+      g.cylinder(px, ground, pz, 0.03 * s, 0.12 * s, TREES.poplar.trunk, { segments: 4 });
       g.cylinder(px, ground + 0.1 * s, pz, 0.09 * s, 0.5 * s, green, { segments: 5, rTop: 0.04 * s });
       break;
     }
@@ -269,7 +359,7 @@ function buildTrees(ctx: ChunkContext, maxPerTile: number): Geometry | null {
 
 // ------------------------------------------------------------------ rubble
 
-const DEBRIS = [0x8b8378, 0x9a8f80, 0x6e655b, 0xa3543c, 0x7a5a3a, 0xb7ada0];
+const DEBRIS = RUBBLE.debris;
 
 function buildRubble(ctx: ChunkContext): Geometry | null {
   const g = ctx.geo();
@@ -293,8 +383,8 @@ function buildRubble(ctx: ChunkContext): Geometry | null {
       if (hash01(x, y, 230) < 0.6) {
         const along = hash01(x, y, 231) < 0.5;
         const len = 0.45 + hash01(x, y, 232) * 0.25;
-        if (along) g.box(x + 0.5 - len / 2, base + 0.02, y + 0.35 + hash01(x, y, 233) * 0.3, len, 0.04, 0.05, 0x5d4a37);
-        else g.box(x + 0.35 + hash01(x, y, 233) * 0.3, base + 0.02, y + 0.5 - len / 2, 0.05, 0.04, len, 0x5d4a37);
+        if (along) g.box(x + 0.5 - len / 2, base + 0.02, y + 0.35 + hash01(x, y, 233) * 0.3, len, 0.04, 0.05, RUBBLE.beam);
+        else g.box(x + 0.35 + hash01(x, y, 233) * 0.3, base + 0.02, y + 0.5 - len / 2, 0.05, 0.04, len, RUBBLE.beam);
       }
     }
   }
@@ -304,37 +394,85 @@ function buildRubble(ctx: ChunkContext): Geometry | null {
 // ------------------------------------------------------------------ animated materials
 
 /**
- * Adds a time uniform and shader snippets to a city material (keeping night glow, overlay
- * tinting and the underground fade). `vIsoY` carries the world height to the fragment shader.
+ * Adds shader snippets to a city material (keeping night glow, baked occlusion, overlay tinting
+ * and the underground fade). The base material already declares `uTime`, `vCityWorld` (world
+ * position) and `cityWave()`, so the snippets declare only their own helpers in `fragmentHead`.
  */
-function animate(material: Material, time: { value: number }, key: string, vertex: string, fragment: string): void {
+function animate(material: Material, key: string, vertex: string, fragmentHead: string, fragment: string): void {
   const base = material.onBeforeCompile.bind(material);
   material.onBeforeCompile = (shader, renderer) => {
     base(shader, renderer);
-    shader.uniforms['uTime'] = time;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime;\nvarying float vIsoY;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvIsoY = (modelMatrix * vec4(transformed, 1.0)).y;\n${vertex}`);
+    if (vertex) shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n${vertex}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime;\nvarying float vIsoY;')
+      .replace('#include <common>', `#include <common>\n${fragmentHead}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${fragment}`);
   };
   const baseKey = material.customProgramCacheKey.bind(material);
   material.customProgramCacheKey = () => `${baseKey()}:${key}`;
 }
 
-const WATER_VERTEX = `transformed.y += (sin(transformed.x * 1.9 + uTime * 1.4) + cos(transformed.z * 2.3 + uTime * 1.1)) * 0.012;`;
+/** Water surface displaced by the shared wave function (chunk meshes are in world coordinates). */
+const WATER_VERTEX = `transformed.y += cityWave((modelMatrix * vec4(transformed, 1.0)).xz, uTime);`;
+
+/**
+ * Water look (GRAPHICS_PLAN 3.2), no textures: two drifting octaves of value noise, thresholded
+ * into a "near" (lighter) and a "far" (darker) tone of the depth-shaded vertex colour, plus thin
+ * crest lines along contours of the same noise. Screen-space derivatives widen the threshold and
+ * fade bands and crests to their average once they would be only a few pixels wide, so the far
+ * zoom shows calm, even water instead of aliasing. Foam strips of lakes pulse with the wave.
+ */
+const WATER_NEAR = glslColor(mixColor(WATER.seaShallow, WATER.foam, 0.35));
+const WATER_CREST = glslColor(mixColor(WATER.seaShallow, WATER.foam, 0.7));
+/** Darkening of the "far" tone, the threshold of the bands and their mean coverage when faded. */
+const WATER_FAR_SHADE = 0.86;
+const WATER_BAND_THRESHOLD = 0.52;
+const WATER_BAND_MEAN = 0.4;
+
+const WATER_FRAGMENT_HEAD = `
+float waterHash(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float waterNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = waterHash(i);
+  float b = waterHash(i + vec2(1.0, 0.0));
+  float c = waterHash(i + vec2(0.0, 1.0));
+  float d = waterHash(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}`;
+
 const WATER_FRAGMENT = `{
-  float shimmer = sin(vWorldXZ.x * 4.1 + uTime * 1.6) * sin(vWorldXZ.y * 3.3 - uTime * 1.25);
-  diffuseColor.rgb += vec3(0.03, 0.035, 0.04) * shimmer;
-  float lum = dot(diffuseColor.rgb, vec3(0.333));
-  float foam = smoothstep(0.45, 0.8, lum);
-  diffuseColor.rgb += foam * 0.09 * sin(uTime * 2.6 + vWorldXZ.x * 2.2 + vWorldXZ.y * 1.7);
+  vec2 wP = vCityWorld.xz;
+  float wT = uTime;
+  vec3 wBase = diffuseColor.rgb;
+  float wFoam = smoothstep(0.5, 0.75, dot(vColor.rgb, vec3(0.3333)));
+  float wN = waterNoise(wP * 0.55 + vec2(wT * 0.06, wT * 0.035)) * 0.62 + waterNoise(wP * 1.35 + vec2(-wT * 0.05, wT * 0.08)) * 0.38;
+  float wAa = fwidth(wN) + 1e-4;
+  float wDetail = 1.0 - smoothstep(0.05, 0.22, wAa);
+  float wTone = mix(${WATER_BAND_MEAN.toFixed(3)}, smoothstep(${WATER_BAND_THRESHOLD.toFixed(3)} - wAa, ${WATER_BAND_THRESHOLD.toFixed(3)} + wAa, wN), wDetail);
+  vec3 wCol = mix(wBase * ${WATER_FAR_SHADE.toFixed(3)}, mix(wBase, ${WATER_NEAR}, 0.3), wTone);
+  float wC = wN * 7.0 - wT * 0.12;
+  float wCw = fwidth(wC) + 1e-4;
+  float wLine = (1.0 - smoothstep(0.05, 0.05 + wCw * 1.5, abs(fract(wC) - 0.5))) * (1.0 - smoothstep(0.12, 0.35, wCw));
+  wCol = mix(wCol, ${WATER_CREST}, wLine * wTone * 0.45);
+  float wV = clamp(cityWave(wP, wT) / ${WAVE_AMPLITUDE.toFixed(4)} * 0.5 + 0.5, 0.0, 1.0);
+  diffuseColor.rgb = mix(wCol, wBase * (0.84 + 0.16 * wV), wFoam * mix(0.55, 1.0, wV));
 }`;
 const FALLS_FRAGMENT = `{
-  float stripe = 0.5 + 0.5 * sin(vIsoY * 30.0 + uTime * 11.0 + (vWorldXZ.x + vWorldXZ.y) * 5.0);
+  float stripe = 0.5 + 0.5 * sin(vCityWorld.y * 30.0 + uTime * 11.0 + (vCityWorld.x + vCityWorld.z) * 5.0);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), stripe * 0.4);
 }`;
+
+/** True when the map has sea; then `seaY` is the world Y of the sea surface mesh. */
+function findSea(world: ClientWorld): number | null {
+  const water = world.water.data;
+  for (let i = 0; i < water.length; i++) if (water[i] === WATER_SALT) return waterY(world, i);
+  return null;
+}
 
 /** Registers the terrain chunk layers and the waterfall spray. */
 export function registerTerrainRender(client: ClientCore): void {
@@ -343,12 +481,15 @@ export function registerTerrainRender(client: ClientCore): void {
   render.chunks.register({
     id: 'terrain.surface',
     pass: 'surface',
-    deps: ['heights', 'water', 'waterLevel', 'surface', 'trees'],
+    // 'structure' (footprint tiles) rather than `structures: true`: the occlusion depends only on
+    // where structures stand, not on their stats, which change far more often.
+    deps: ['heights', 'water', 'waterLevel', 'surface', 'trees', 'structure'],
     build: buildSurface,
     receiveShadow: true,
   });
-  const waterMaterial = render.makeMaterial({ transparent: true, opacity: 0.84, depthWrite: false });
-  animate(waterMaterial, render.uniforms.uTime, 'water', WATER_VERTEX, WATER_FRAGMENT);
+  // The water lies at sea level itself, so it must not paint the shoreline stripe.
+  const waterMaterial = render.makeMaterial({ transparent: true, opacity: 0.84, depthWrite: false, shoreFoam: false });
+  animate(waterMaterial, 'water', WATER_VERTEX, WATER_FRAGMENT_HEAD, WATER_FRAGMENT);
   render.chunks.register({
     id: 'terrain.water',
     pass: 'surface',
@@ -359,7 +500,7 @@ export function registerTerrainRender(client: ClientCore): void {
     renderOrder: 2,
   });
   const fallsMaterial = render.makeMaterial({ transparent: true, opacity: 0.9, doubleSide: true, depthWrite: false });
-  animate(fallsMaterial, render.uniforms.uTime, 'falls', '', FALLS_FRAGMENT);
+  animate(fallsMaterial, 'falls', '', '', FALLS_FRAGMENT);
   render.chunks.register({
     id: 'terrain.falls',
     pass: 'surface',
@@ -388,6 +529,25 @@ export function registerTerrainRender(client: ClientCore): void {
     deps: ['heights', 'surface'],
     build: buildRubble,
     castShadow: true,
+  });
+
+  // Sea level for the shoreline foam stripe of every city material: the height of the sea mesh.
+  let seaDirty = true;
+  let seaLevel = world.seaLevel;
+  const updateSea = (): void => {
+    seaDirty = false;
+    seaLevel = world.seaLevel;
+    const y = world.size > 0 ? findSea(world) : null;
+    render.uniforms.uSeaY.value = y ?? -1000;
+  };
+  world.onReset(() => {
+    seaDirty = true;
+  });
+  world.onLayer((id) => {
+    if (id === 'water' || id === 'waterLevel') seaDirty = true;
+  });
+  render.onFrame(() => {
+    if (seaDirty || world.seaLevel !== seaLevel) updateSea();
   });
 
   // Waterfall spray: emitters at the foot of each fall, rebuilt when the water changes.

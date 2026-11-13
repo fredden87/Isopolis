@@ -3,17 +3,17 @@
  * centred on the origin, ground at Y = 0, one unit per tile.
  */
 import { WATER_FRESH, type Grid, type Structure } from '@core/grid';
-import { shade, type GeoBuilder } from '@core/render';
+import { GLOW, MATERIAL, POWER, SIGNAL, shade, type GeoBuilder } from '@core/render';
 import { PLANT_KEYS } from '../contracts';
 import { beam, lathe, quad2, torus } from './shapes';
 
-const CONCRETE = 0xa9a59c;
-const STEEL = 0x8c939b;
-const DARK = 0x3b3f45;
+const CONCRETE = MATERIAL.concrete;
+const STEEL = MATERIAL.steel;
+const DARK = MATERIAL.iron;
 
 /** Window glow colours. */
-const WARM = 0xffd38a;
-const COOL = 0xbfe8ff;
+const WARM = GLOW.lamp;
+const COOL = GLOW.cool;
 
 /** Quarter turns that make a plant's +Z side face the nearest water (hydro). */
 export function facingWater(world: Grid, s: Structure, type = WATER_FRESH): number {
@@ -41,7 +41,7 @@ export function facingWater(world: Grid, s: Structure, type = WATER_FRESH): numb
   return best;
 }
 
-function pad(g: GeoBuilder, w: number, d: number, color = CONCRETE): void {
+function pad(g: GeoBuilder, w: number, d: number, color: number = CONCRETE): void {
   g.boxC(0, 0, 0, w - 0.06, 0.04, d - 0.06, color);
 }
 
@@ -51,24 +51,24 @@ function stripedStack(g: GeoBuilder, x: number, z: number, r: number, h: number,
   const rt = r * 0.72;
   for (let k = 0; k < 2; k++) {
     const y = h - 0.32 + k * 0.16;
-    g.cylinder(x, y, z, rt + 0.012, 0.07, k === 0 ? 0xc0392b : 0xf2f2f2, { segments: 10, glow: k === 0 ? 0x661010 : 0 });
+    g.cylinder(x, y, z, rt + 0.012, 0.07, k === 0 ? POWER.stripe : MATERIAL.white, { segments: 10, glow: k === 0 ? POWER.stripeGlow : 0 });
   }
 }
 
 function coal(g: GeoBuilder, on: boolean): void {
-  pad(g, 4, 4, 0x8b877f);
-  const brick = on ? 0x8a4b38 : 0x6f4a3e;
-  g.box(-1.85, 0, -1.7, 2.3, 1.25, 1.7, brick, { top: 0x5a4a42 });
+  pad(g, 4, 4, POWER.coal.pad);
+  const brick = on ? POWER.coal.brick : POWER.coal.brickOff;
+  g.box(-1.85, 0, -1.7, 2.3, 1.25, 1.7, brick, { top: POWER.coal.brickTop });
   g.windows(-1.85, 0.25, -1.7, 2.3, 0.9, 1.7, { rows: 3, cols: 7, lit: on ? 0.7 : 0, glow: WARM, seed: 11 });
-  g.gable(-0.7, 1.25, -0.85, 2.3, 0.35, 1.7, 0x4a3b34, 'x');
-  g.box(-1.85, 0, 0.15, 2.3, 0.75, 1.5, 0x9a9890, { top: 0x7c7b76 });
+  g.gable(-0.7, 1.25, -0.85, 2.3, 0.35, 1.7, POWER.coal.roof, 'x');
+  g.box(-1.85, 0, 0.15, 2.3, 0.75, 1.5, POWER.coal.shed, { top: POWER.coal.shedTop });
   g.windows(-1.85, 0.12, 0.15, 2.3, 0.55, 1.5, { rows: 2, cols: 8, lit: on ? 0.5 : 0, glow: WARM, seed: 12 });
-  stripedStack(g, 1.25, -1.25, 0.26, 3.1, 0x7d756b);
-  stripedStack(g, 0.65, -1.45, 0.17, 2.4, 0x857c71);
+  stripedStack(g, 1.25, -1.25, 0.26, 3.1, POWER.coal.stack);
+  stripedStack(g, 0.65, -1.45, 0.17, 2.4, POWER.coal.stackSmall);
   // Coal heaps and a conveyor to the boiler house.
-  g.pyramid(1.15, 0.04, 0.85, 1.2, 0.5, 1.1, 0x2b2927);
-  g.pyramid(1.45, 0.04, 1.45, 0.8, 0.32, 0.7, 0x353230);
-  beam(g, [1.0, 0.45, 0.6], [0.45, 1.05, -0.1], 0.1, 0x6d6a64);
+  g.pyramid(1.15, 0.04, 0.85, 1.2, 0.5, 1.1, POWER.coal.heap);
+  g.pyramid(1.45, 0.04, 1.45, 0.8, 0.32, 0.7, POWER.coal.heapSmall);
+  beam(g, [1.0, 0.45, 0.6], [0.45, 1.05, -0.1], 0.1, POWER.coal.conveyor);
   for (const [x, z] of [
     [0.95, 0.55],
     [0.7, 0.2],
@@ -77,82 +77,82 @@ function coal(g: GeoBuilder, on: boolean): void {
   }
   // Transformer yard.
   for (let k = 0; k < 3; k++) {
-    g.box(0.6 + k * 0.4, 0.04, -0.35, 0.22, 0.28, 0.22, 0x6f7781, { glow: on ? 0x203040 : 0 });
-    g.box(0.68 + k * 0.4, 0.32, -0.27, 0.05, 0.14, 0.05, 0xd8d0c0);
+    g.box(0.6 + k * 0.4, 0.04, -0.35, 0.22, 0.28, 0.22, POWER.coal.hopper, { glow: on ? POWER.coal.hopperGlow : 0 });
+    g.box(0.68 + k * 0.4, 0.32, -0.27, 0.05, 0.14, 0.05, POWER.coal.vent);
   }
 }
 
 function hydro(g: GeoBuilder, on: boolean): void {
-  pad(g, 2, 2, 0x9a958c);
+  pad(g, 2, 2, POWER.hydro.pad);
   // Dam wall on the water side (+Z).
-  g.box(-1, 0, 0.45, 2, 0.95, 0.45, 0xbdb7a9, { top: 0xcfc9bb });
+  g.box(-1, 0, 0.45, 2, 0.95, 0.45, POWER.hydro.dam, { top: POWER.hydro.damTop });
   for (let k = 0; k < 3; k++) {
     const x = -0.62 + k * 0.62;
     // Spillway gates with water pouring out.
-    g.box(x - 0.15, 0.25, 0.9, 0.3, 0.55, 0.04, 0x5a6670);
-    quad2(g, [x - 0.13, 0.3, 0.95], [x + 0.13, 0.3, 0.95], [x + 0.13, 0.02, 1.0], [x - 0.13, 0.02, 1.0], 0x9fd4ec);
+    g.box(x - 0.15, 0.25, 0.9, 0.3, 0.55, 0.04, POWER.hydro.gate);
+    quad2(g, [x - 0.13, 0.3, 0.95], [x + 0.13, 0.3, 0.95], [x + 0.13, 0.02, 1.0], [x - 0.13, 0.02, 1.0], POWER.hydro.spill);
   }
   // Powerhouse with tall windows.
-  const wall = on ? 0x9a8f80 : 0x7d746a;
-  g.box(-0.85, 0, -0.85, 1.7, 0.7, 1.2, wall, { top: 0x6a6158 });
+  const wall = on ? POWER.hydro.hall : POWER.hydro.hallOff;
+  g.box(-0.85, 0, -0.85, 1.7, 0.7, 1.2, wall, { top: POWER.hydro.hallTop });
   g.windows(-0.85, 0.1, -0.85, 1.7, 0.5, 1.2, { rows: 1, cols: 6, lit: on ? 0.8 : 0, glow: COOL, seed: 21 });
-  g.gable(0, 0.7, -0.25, 1.7, 0.25, 1.2, 0x4f6170, 'x');
+  g.gable(0, 0.7, -0.25, 1.7, 0.25, 1.2, POWER.hydro.roof, 'x');
   // Gantry crane on the dam crest.
-  g.box(-0.9, 0.95, 0.5, 0.06, 0.35, 0.06, 0xd9a43a);
-  g.box(0.84, 0.95, 0.5, 0.06, 0.35, 0.06, 0xd9a43a);
-  g.box(-0.9, 1.27, 0.5, 1.8, 0.06, 0.08, 0xd9a43a);
+  g.box(-0.9, 0.95, 0.5, 0.06, 0.35, 0.06, MATERIAL.caution);
+  g.box(0.84, 0.95, 0.5, 0.06, 0.35, 0.06, MATERIAL.caution);
+  g.box(-0.9, 1.27, 0.5, 1.8, 0.06, 0.08, MATERIAL.caution);
 }
 
 function oil(g: GeoBuilder, on: boolean): void {
-  pad(g, 3, 3, 0x8e8a82);
+  pad(g, 3, 3, POWER.oil.pad);
   for (const [x, z] of [
     [-0.85, -0.85],
     [-0.85, 0.1],
     [0.1, -0.85],
   ] as const) {
-    g.cylinder(x, 0.04, z, 0.4, 0.55, 0xe4e1d8, { segments: 12, cap: 0xcfcabd });
-    g.cylinder(x, 0.59, z, 0.3, 0.08, 0xcfcabd, { segments: 12, rTop: 0.05 });
-    g.box(x + 0.36, 0.04, z - 0.03, 0.04, 0.55, 0.06, 0x9b958a);
+    g.cylinder(x, 0.04, z, 0.4, 0.55, POWER.oil.tank, { segments: 12, cap: POWER.oil.tankTop });
+    g.cylinder(x, 0.59, z, 0.3, 0.08, POWER.oil.tankTop, { segments: 12, rTop: 0.05 });
+    g.box(x + 0.36, 0.04, z - 0.03, 0.04, 0.55, 0.06, POWER.oil.ladder);
   }
-  const hall = on ? 0x9b8f7a : 0x7f7565;
-  g.box(-0.3, 0, 0.3, 1.7, 0.8, 1.05, hall, { top: 0x6f665a });
+  const hall = on ? POWER.oil.hall : POWER.oil.hallOff;
+  g.box(-0.3, 0, 0.3, 1.7, 0.8, 1.05, hall, { top: POWER.oil.hallTop });
   g.windows(-0.3, 0.12, 0.3, 1.7, 0.6, 1.05, { rows: 2, cols: 7, lit: on ? 0.6 : 0, glow: WARM, seed: 31 });
-  stripedStack(g, 0.95, -0.4, 0.17, 2.2, 0x6e665d);
+  stripedStack(g, 0.95, -0.4, 0.17, 2.2, POWER.oil.stack);
   // Flare stack.
-  g.cylinder(-1.2, 0, 1.15, 0.05, 1.5, 0x7a736a, { segments: 6 });
-  g.cylinder(-1.2, 1.5, 1.15, 0.08, 0.08, 0x3a3532, { segments: 6, glow: on ? 0xff8a2a : 0 });
+  g.cylinder(-1.2, 0, 1.15, 0.05, 1.5, POWER.oil.flare, { segments: 6 });
+  g.cylinder(-1.2, 1.5, 1.15, 0.08, 0.08, POWER.oil.flareTip, { segments: 6, glow: on ? GLOW.fire : 0 });
   // Pipe rack between the tanks and the hall.
-  beam(g, [-0.45, 0.35, -0.85], [0.2, 0.35, 0.35], 0.06, 0x8a7f72);
-  beam(g, [-0.85, 0.3, 0.5], [-0.3, 0.3, 0.7], 0.06, 0x8a7f72);
+  beam(g, [-0.45, 0.35, -0.85], [0.2, 0.35, 0.35], 0.06, POWER.oil.pipe);
+  beam(g, [-0.85, 0.3, 0.5], [-0.3, 0.3, 0.7], 0.06, POWER.oil.pipe);
 }
 
 function gas(g: GeoBuilder, on: boolean): void {
-  pad(g, 3, 3, 0x93918b);
-  const hall = on ? 0x8fa3b0 : 0x75838c;
-  g.box(-1.35, 0, -1.2, 1.9, 0.75, 1.15, hall, { top: 0x708391 });
+  pad(g, 3, 3, POWER.gas.pad);
+  const hall = on ? POWER.gas.hall : POWER.gas.hallOff;
+  g.box(-1.35, 0, -1.2, 1.9, 0.75, 1.15, hall, { top: POWER.gas.hallTop });
   g.windows(-1.35, 0.1, -1.2, 1.9, 0.55, 1.15, { rows: 2, cols: 8, lit: on ? 0.55 : 0, glow: COOL, seed: 41 });
   // Barrel roof made of three slopes.
-  g.gable(-0.4, 0.75, -0.625, 1.9, 0.22, 1.15, 0x5f7380, 'x');
+  g.gable(-0.4, 0.75, -0.625, 1.9, 0.22, 1.15, POWER.gas.roof, 'x');
   for (const z of [-0.75, 0.15]) {
-    g.cylinder(0.95, 0, z, 0.14, 1.9, 0xd3d6d9, { segments: 10, rTop: 0.12 });
-    g.cylinder(0.95, 1.75, z, 0.135, 0.06, 0x7d8a95, { segments: 10 });
+    g.cylinder(0.95, 0, z, 0.14, 1.9, POWER.gas.stack, { segments: 10, rTop: 0.12 });
+    g.cylinder(0.95, 1.75, z, 0.135, 0.06, POWER.gas.stackBand, { segments: 10 });
   }
   // Gas holder.
-  g.cylinder(-0.75, 0, 0.75, 0.55, 0.62, 0x6d8f6a, { segments: 14, cap: 0x5d7d5a });
+  g.cylinder(-0.75, 0, 0.75, 0.55, 0.62, POWER.gas.holder, { segments: 14, cap: POWER.gas.holderTop });
   for (let k = 0; k < 4; k++) {
     const a = (k / 4) * Math.PI * 2 + 0.4;
     g.box(-0.75 + Math.cos(a) * 0.58 - 0.025, 0, 0.75 - Math.sin(a) * 0.58 - 0.025, 0.05, 0.8, 0.05, STEEL);
   }
   // Transformers with glowing insulators.
   for (let k = 0; k < 3; k++) {
-    g.box(0.25 + k * 0.38, 0.04, 0.95, 0.24, 0.26, 0.26, 0x66707a);
-    g.box(0.33 + k * 0.38, 0.3, 1.03, 0.06, 0.12, 0.06, 0xe6ddd0, { glow: on ? 0x6fb8ff : 0 });
+    g.box(0.25 + k * 0.38, 0.04, 0.95, 0.24, 0.26, 0.26, POWER.gas.unit);
+    g.box(0.33 + k * 0.38, 0.3, 1.03, 0.06, 0.12, 0.06, POWER.gas.unitVent, { glow: on ? POWER.gas.unitGlow : 0 });
   }
 }
 
 function nuclear(g: GeoBuilder, on: boolean): void {
-  pad(g, 4, 4, 0x9c9a94);
-  const tower = on ? 0xd5d2ca : 0xb3b0a9;
+  pad(g, 4, 4, POWER.nuclear.pad);
+  const tower = on ? POWER.nuclear.tower : POWER.nuclear.towerOff;
   for (const x of [-0.95, 0.95]) {
     lathe(
       g,
@@ -204,30 +204,30 @@ function nuclear(g: GeoBuilder, on: boolean): void {
       [0.22, 1.14],
       [0.0, 1.17],
     ],
-    0xe9e6de,
+    POWER.nuclear.dome,
     { segments: 14 },
   );
-  g.box(-0.95, 0, 0.3, 0.1, 0.4, 0.1, DARK, { glow: on ? 0x6fffd0 : 0 });
+  g.box(-0.95, 0, 0.3, 0.1, 0.4, 0.1, DARK, { glow: on ? POWER.nuclear.ventGlow : 0 });
   // Turbine hall and control block.
-  const hall = on ? 0xc9c6bd : 0xa9a69e;
-  g.box(0.1, 0, 0.35, 1.75, 0.75, 1.4, hall, { top: 0x9a978f });
+  const hall = on ? POWER.nuclear.hall : POWER.nuclear.hallOff;
+  g.box(0.1, 0, 0.35, 1.75, 0.75, 1.4, hall, { top: POWER.nuclear.hallTop });
   g.windows(0.1, 0.12, 0.35, 1.75, 0.55, 1.4, { rows: 2, cols: 8, lit: on ? 0.6 : 0, glow: COOL, seed: 51 });
-  g.box(0.3, 0.75, 0.6, 0.6, 0.25, 0.6, 0x8a9aa8, { glow: on ? 0x2a4050 : 0 });
+  g.box(0.3, 0.75, 0.6, 0.6, 0.25, 0.6, POWER.nuclear.control, { glow: on ? POWER.nuclear.controlGlow : 0 });
   // Fence posts along the front edge.
   for (let k = 0; k < 9; k++) g.box(-1.9 + k * 0.47, 0.04, 1.88, 0.03, 0.16, 0.03, STEEL);
 }
 
 function wind(g: GeoBuilder, _on: boolean): void {
   g.cylinder(0, 0, 0, 0.16, 0.06, CONCRETE, { segments: 8 });
-  g.cylinder(0, 0.06, 0, 0.055, 1.58, 0xeef0f2, { segments: 8, rTop: 0.032 });
+  g.cylinder(0, 0.06, 0, 0.055, 1.58, POWER.wind.tower, { segments: 8, rTop: 0.032 });
   // Nacelle facing west (-X); the rotor is drawn separately and turns.
-  g.boxC(0.02, 1.58, 0, 0.24, 0.1, 0.1, 0xe3e6e9);
-  g.boxC(0.12, 1.68, 0, 0.03, 0.03, 0.03, 0xd03b2f, { glow: 0xff3b2f });
+  g.boxC(0.02, 1.58, 0, 0.24, 0.1, 0.1, POWER.wind.nacelle);
+  g.boxC(0.12, 1.68, 0, 0.03, 0.03, 0.03, SIGNAL.red, { glow: GLOW.red });
 }
 
 /** The rotor of the wind turbine, around its hub (blades in the YZ plane). */
 export function buildRotor(g: GeoBuilder): void {
-  beam(g, [-0.09, 0, 0], [0.0, 0, 0], 0.07, 0xe9ecef);
+  beam(g, [-0.09, 0, 0], [0.0, 0, 0], 0.07, POWER.wind.hub);
   for (let k = 0; k < 3; k++) {
     const a = (k / 3) * Math.PI * 2;
     const c = Math.cos(a);
@@ -240,13 +240,13 @@ export function buildRotor(g: GeoBuilder): void {
     const root1: [number, number, number] = [-0.03, c * 0.03 + s * w0, s * 0.03 - c * w0];
     const tip0: [number, number, number] = [-0.03, c * len - s * w1, s * len + c * w1];
     const tip1: [number, number, number] = [-0.03, c * len + s * w1, s * len - c * w1];
-    quad2(g, root0, root1, tip1, tip0, 0xf4f6f8);
+    quad2(g, root0, root1, tip1, tip0, POWER.wind.blade);
   }
 }
 
 function solar(g: GeoBuilder, on: boolean): void {
-  pad(g, 3, 3, 0x8f9a7a);
-  const panel = on ? 0x22406e : 0x2c3a50;
+  pad(g, 3, 3, POWER.solar.ground);
+  const panel = on ? POWER.solar.panel : POWER.solar.panelOff;
   for (let row = 0; row < 4; row++) {
     const z = -1.25 + row * 0.66;
     const z0 = z;
@@ -258,21 +258,21 @@ function solar(g: GeoBuilder, on: boolean): void {
     g.quad([x0, 0.42, z0], [x1, 0.42, z0], [x1, 0.16, z1], [x0, 0.16, z1], shade(panel, 0.5));
     for (let k = 1; k < 6; k++) {
       const x = x0 + ((x1 - x0) * k) / 6;
-      g.quad([x - 0.008, 0.425, z0], [x - 0.008, 0.165, z1], [x + 0.008, 0.165, z1], [x + 0.008, 0.425, z0], 0x9fb3c8);
+      g.quad([x - 0.008, 0.425, z0], [x - 0.008, 0.165, z1], [x + 0.008, 0.165, z1], [x + 0.008, 0.425, z0], POWER.solar.frame);
     }
     for (const x of [x0 + 0.1, 0, x1 - 0.1]) g.box(x - 0.02, 0.04, z1 - 0.12, 0.04, 0.2, 0.04, STEEL);
   }
   // Inverter house.
-  g.box(1.15, 0.04, -1.3, 0.28, 0.32, 0.5, 0xd8d4c8, { top: 0x8a8378 });
-  g.box(1.2, 0.18, -1.31, 0.12, 0.08, 0.02, 0x2a3440, { glow: on ? 0x7cf0a0 : 0 });
+  g.box(1.15, 0.04, -1.3, 0.28, 0.32, 0.5, POWER.solar.inverter, { top: POWER.solar.inverterTop });
+  g.box(1.2, 0.18, -1.31, 0.12, 0.08, 0.02, POWER.solar.display, { glow: on ? POWER.solar.displayGlow : 0 });
 }
 
 function orbital(g: GeoBuilder, on: boolean): void {
-  g.cylinder(0, 0, 0, 1.92, 0.12, 0x8f969d, { segments: 20, cap: 0x9aa1a8 });
+  g.cylinder(0, 0, 0, 1.92, 0.12, POWER.orbital.base, { segments: 20, cap: POWER.orbital.baseTop });
   // Support struts.
   for (let k = 0; k < 6; k++) {
     const a = (k / 6) * Math.PI * 2;
-    beam(g, [Math.cos(a) * 1.35, 0.12, -Math.sin(a) * 1.35], [Math.cos(a) * 1.05, 0.62, -Math.sin(a) * 1.05], 0.08, 0x6b737b);
+    beam(g, [Math.cos(a) * 1.35, 0.12, -Math.sin(a) * 1.35], [Math.cos(a) * 1.05, 0.62, -Math.sin(a) * 1.05], 0.08, MATERIAL.steelDark);
   }
   // Receiving dish (seen from above: inner faces).
   const profile: Array<[number, number]> = [];
@@ -280,40 +280,40 @@ function orbital(g: GeoBuilder, on: boolean): void {
     const r = 0.25 + (k / 6) * 1.5;
     profile.push([r, 0.55 + 0.32 * (r / 1.75) ** 2]);
   }
-  lathe(g, 0, 0, profile, 0xe3e7eb, { segments: 20, inside: true });
-  lathe(g, 0, 0, profile, 0xa6adb4, { segments: 20 });
+  lathe(g, 0, 0, profile, POWER.orbital.dish, { segments: 20, inside: true });
+  lathe(g, 0, 0, profile, POWER.orbital.dishBack, { segments: 20 });
   // Receiver mast and glowing head.
-  g.cylinder(0, 0.5, 0, 0.09, 1.2, 0x6a727a, { segments: 8, rTop: 0.06 });
-  g.cylinder(0, 1.7, 0, 0.16, 0.14, 0x9ff3ff, { segments: 10, glow: on ? 0x9ff3ff : 0 });
+  g.cylinder(0, 0.5, 0, 0.09, 1.2, MATERIAL.steelDark, { segments: 8, rTop: 0.06 });
+  g.cylinder(0, 1.7, 0, 0.16, 0.14, POWER.orbital.receiver, { segments: 10, glow: on ? GLOW.cyan : 0 });
   for (let k = 0; k < 3; k++) {
     const a = (k / 3) * Math.PI * 2 + 0.3;
-    beam(g, [Math.cos(a) * 1.2, 0.85, -Math.sin(a) * 1.2], [0, 1.7, 0], 0.035, 0x7a828a);
+    beam(g, [Math.cos(a) * 1.2, 0.85, -Math.sin(a) * 1.2], [0, 1.7, 0], 0.035, POWER.orbital.strut);
   }
   // Control bunker.
-  g.box(1.25, 0.12, 1.2, 0.6, 0.3, 0.6, 0xc7c2b6, { glow: 0 });
+  g.box(1.25, 0.12, 1.2, 0.6, 0.3, 0.6, POWER.orbital.hut, { glow: 0 });
   g.windows(1.25, 0.16, 1.2, 0.6, 0.22, 0.6, { rows: 1, cols: 3, lit: on ? 0.8 : 0, glow: COOL, seed: 61 });
 }
 
 function fusion(g: GeoBuilder, on: boolean): void {
-  pad(g, 4, 4, 0x8e949b);
+  pad(g, 4, 4, POWER.fusion.pad);
   // Support legs and the tokamak ring.
   for (let k = 0; k < 8; k++) {
     const a = (k / 8) * Math.PI * 2;
-    g.boxC(Math.cos(a) * 1.15, 0.04, -Math.sin(a) * 1.15, 0.12, 0.62, 0.12, 0x5b636c);
+    g.boxC(Math.cos(a) * 1.15, 0.04, -Math.sin(a) * 1.15, 0.12, 0.62, 0.12, POWER.fusion.pillar);
   }
-  torus(g, 0, 0.9, 0, 1.15, 0.34, on ? 0x7c8794 : 0x666e78, { segments: 20, sides: 8 });
+  torus(g, 0, 0.9, 0, 1.15, 0.34, on ? POWER.fusion.torus : POWER.fusion.torusOff, { segments: 20, sides: 8 });
   // Plasma window around the inside of the ring.
-  torus(g, 0, 0.9, 0, 0.82, 0.07, on ? 0xb9f4ff : 0x5a6a74, { segments: 20, sides: 4, glow: on ? 0x8fe8ff : 0 });
+  torus(g, 0, 0.9, 0, 0.82, 0.07, on ? POWER.fusion.core : POWER.fusion.coreOff, { segments: 20, sides: 4, glow: on ? POWER.fusion.coreGlow : 0 });
   // Field coils.
   for (let k = 0; k < 10; k++) {
     const a = ((k + 0.5) / 10) * Math.PI * 2;
     const x = Math.cos(a) * 1.15;
     const z = -Math.sin(a) * 1.15;
-    g.boxC(x, 0.5, z, 0.16, 0.8, 0.16, 0xb87333);
+    g.boxC(x, 0.5, z, 0.16, 0.8, 0.16, POWER.fusion.magnet);
   }
   // Central solenoid with a glowing cap.
-  g.cylinder(0, 0.04, 0, 0.32, 1.45, 0xb7c0ca, { segments: 12 });
-  g.cylinder(0, 1.49, 0, 0.26, 0.08, 0xdff9ff, { segments: 12, glow: on ? 0xa8f0ff : 0 });
+  g.cylinder(0, 0.04, 0, 0.32, 1.45, POWER.fusion.column, { segments: 12 });
+  g.cylinder(0, 1.49, 0, 0.26, 0.08, POWER.fusion.columnTop, { segments: 12, glow: on ? POWER.fusion.columnGlow : 0 });
   // Cooling blocks with fans in the corners.
   for (const [x, z] of [
     [-1.55, -1.55],
@@ -321,7 +321,7 @@ function fusion(g: GeoBuilder, on: boolean): void {
     [-1.55, 1.55],
     [1.55, 1.55],
   ] as const) {
-    g.boxC(x, 0.04, z, 0.6, 0.35, 0.6, 0xc2c7cc);
+    g.boxC(x, 0.04, z, 0.6, 0.35, 0.6, POWER.fusion.hut);
     g.cylinder(x, 0.39, z, 0.2, 0.02, DARK, { segments: 10 });
   }
 }

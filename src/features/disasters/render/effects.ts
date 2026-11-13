@@ -1,7 +1,7 @@
 /** One-off disaster effects: explosions with shockwaves, beam strikes, the crash fireball and earthquake shaking. */
 import { AdditiveBlending, CylinderGeometry, DoubleSide, Mesh, MeshBasicMaterial, RingGeometry, type Material } from 'three';
 import type { ClientCore } from '@core/client';
-import type { Emitter } from '@core/render';
+import { DISASTERS, type Emitter } from '@core/render';
 import { DisastersEvents } from '../contracts';
 
 interface Transient {
@@ -69,7 +69,7 @@ export function registerEffects(client: ClientCore): void {
     p.burst('spark', c.x, c.y + 0.3, c.z, Math.round(14 * k), 0.3);
     p.burst('darkSmoke', c.x, c.y + 0.5, c.z, Math.round(10 * k), 0.6 + k * 0.15);
     p.burst('dust', c.x, c.y + 0.1, c.z, Math.round(8 * k), 0.8 + k * 0.2);
-    shockwave(c.x, c.y, c.z, 1.2 + k * 0.7, 0xffa040);
+    shockwave(c.x, c.y, c.z, 1.2 + k * 0.7, DISASTERS.shockwave);
     render.camera.shake(Math.min(0.5, 0.04 * k), 0.5 + k * 0.08);
     client.audio.play('explosion');
   };
@@ -77,7 +77,7 @@ export function registerEffects(client: ClientCore): void {
   const scorch = (tile: number, index: number): void => {
     if (!(tile >= 0 && tile < world.tileCount)) return;
     const c = render.tileCenter(tile);
-    const mat = new MeshBasicMaterial({ color: 0xbff4ff, transparent: true, opacity: 0, depthWrite: false, blending: AdditiveBlending });
+    const mat = new MeshBasicMaterial({ color: DISASTERS.flash, transparent: true, opacity: 0, depthWrite: false, blending: AdditiveBlending });
     const beam = new Mesh(beamGeo, mat);
     beam.position.set(c.x, c.y, c.z);
     render.effectsGroup.add(beam);

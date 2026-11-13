@@ -18,7 +18,7 @@ import {
   type Object3D,
 } from 'three';
 import type { ClientCore } from '@core/client';
-import { GeoBuilder, HEIGHT_STEP, shade, type Emitter } from '@core/render';
+import { DISASTERS, GLOW, GeoBuilder, HEIGHT_STEP, MATERIAL, SERVICES, shade, type Emitter } from '@core/render';
 import { hash01 } from '@core/tick';
 import { DisastersModels, type DisasterActor, type DisasterKind, type DisastersModel } from '../contracts';
 
@@ -43,8 +43,8 @@ function makeTornado(client: ClientCore): ActorView {
   const render = client.render;
   const root = new Group();
   root.name = 'tornado';
-  const mat = new MeshLambertMaterial({ color: 0x8b8f96, transparent: true, opacity: 0.5, side: DoubleSide, depthWrite: false });
-  const dark = new MeshLambertMaterial({ color: 0x5c5f66, transparent: true, opacity: 0.42, side: DoubleSide, depthWrite: false });
+  const mat = new MeshLambertMaterial({ color: DISASTERS.tornado, transparent: true, opacity: 0.5, side: DoubleSide, depthWrite: false });
+  const dark = new MeshLambertMaterial({ color: DISASTERS.tornadoDark, transparent: true, opacity: 0.42, side: DoubleSide, depthWrite: false });
   render.trackSurfaceMaterial(mat);
   render.trackSurfaceMaterial(dark);
   const rings: Mesh[] = [];
@@ -194,11 +194,11 @@ function makeCyclone(client: ClientCore): ActorView {
 
 // ------------------------------------------------------------------ Mossback
 
-const SHELL = 0x5e5836;
-const SHELL_DARK = 0x46412a;
-const MOSS = [0x5a8a3a, 0x6f9e42, 0x4c7a33, 0x86ad4c];
-const SKIN = 0x6c7650;
-const BELLY = 0xa49668;
+const SHELL = DISASTERS.mossback.shell;
+const SHELL_DARK = DISASTERS.mossback.shellDark;
+const MOSS = DISASTERS.mossback.moss;
+const SKIN = DISASTERS.mossback.skin;
+const BELLY = DISASTERS.mossback.belly;
 
 function shellGeometry(): BufferGeometry {
   const g = new GeoBuilder();
@@ -226,8 +226,8 @@ function shellGeometry(): BufferGeometry {
     if (k % 3 === 0) g.pyramid(Math.cos(th) * rr, yy, Math.sin(th) * rr, s * 1.4, s * 1.6, s * 1.4, col);
     else g.cylinder(Math.cos(th) * rr, yy, Math.sin(th) * rr, s, s * 0.5, col, { segments: 5, rTop: s * 0.55 });
   }
-  g.cylinder(0.2, 1.62, 0.15, 0.04, 0.45, 0x5b4630, { segments: 4 });
-  g.cylinder(0.2, 1.95, 0.15, 0.3, 0.42, 0x4d8a3c, { segments: 6, rTop: 0 });
+  g.cylinder(0.2, 1.62, 0.15, 0.04, 0.45, DISASTERS.mossback.trunk, { segments: 4 });
+  g.cylinder(0.2, 1.95, 0.15, 0.3, 0.42, DISASTERS.mossback.leaf, { segments: 6, rTop: 0 });
   // Tail.
   g.cylinder(-1.75, 0.45, 0, 0.16, 0.18, SKIN, { segments: 5, rTop: 0.05 });
   return g.build();
@@ -239,9 +239,9 @@ function headGeometry(): BufferGeometry {
   g.boxC(0.72, -0.22, 0, 0.5, 0.5, 0.56, shade(SKIN, 1.06), { top: shade(SKIN, 1.15) });
   g.boxC(1.02, -0.18, 0, 0.18, 0.3, 0.46, shade(SKIN, 0.9));
   // Glowing amber eyes (they light up at night) and a beak.
-  g.box(0.84, 0.08, 0.27, 0.12, 0.1, 0.03, 0x1a1a10, { glow: 0xffb340 });
-  g.box(0.84, 0.08, -0.3, 0.12, 0.1, 0.03, 0x1a1a10, { glow: 0xffb340 });
-  g.pyramid(1.16, -0.18, 0, 0.14, 0.12, 0.3, 0x3d3a2a);
+  g.box(0.84, 0.08, 0.27, 0.12, 0.1, 0.03, DISASTERS.mossback.eye, { glow: DISASTERS.mossback.eyeGlow });
+  g.box(0.84, 0.08, -0.3, 0.12, 0.1, 0.03, DISASTERS.mossback.eye, { glow: DISASTERS.mossback.eyeGlow });
+  g.pyramid(1.16, -0.18, 0, 0.14, 0.12, 0.3, DISASTERS.mossback.beak);
   // A tuft of moss on the head.
   g.cylinder(0.7, 0.27, 0, 0.14, 0.08, MOSS[1]!, { segments: 5, rTop: 0.06 });
   return g.build();
@@ -250,7 +250,7 @@ function headGeometry(): BufferGeometry {
 function legGeometry(): BufferGeometry {
   const g = new GeoBuilder();
   g.cylinder(0, -0.62, 0, 0.3, 0.62, SKIN, { segments: 7, rTop: 0.34 });
-  for (let k = -1; k <= 1; k++) g.pyramid(0.24, -0.62, k * 0.14, 0.12, 0.08, 0.1, 0xd9d0b0);
+  for (let k = -1; k <= 1; k++) g.pyramid(0.24, -0.62, k * 0.14, 0.12, 0.08, 0.1, DISASTERS.mossback.claw);
   return g.build();
 }
 
@@ -323,13 +323,13 @@ function makeMossback(client: ClientCore): ActorView {
 function vehicle(unit: 'fire' | 'police'): BufferGeometry {
   const g = new GeoBuilder();
   if (unit === 'fire') {
-    g.boxC(0, 0.04, 0, 0.56, 0.2, 0.26, 0xc8322b, { top: 0xd9483f });
-    g.boxC(0.2, 0.24, 0, 0.16, 0.1, 0.24, 0xc8322b, { glow: 0xffe6a0 });
-    g.boxC(-0.08, 0.25, 0, 0.36, 0.03, 0.08, 0xc9ccd2);
+    g.boxC(0, 0.04, 0, 0.56, 0.2, 0.26, SERVICES.fire.red, { top: SERVICES.fire.redTop });
+    g.boxC(0.2, 0.24, 0, 0.16, 0.1, 0.24, SERVICES.fire.red, { glow: GLOW.warm });
+    g.boxC(-0.08, 0.25, 0, 0.36, 0.03, 0.08, DISASTERS.ladder);
   } else {
-    g.boxC(0, 0.04, 0, 0.46, 0.14, 0.24, 0xf2f4f7);
-    g.boxC(0, 0.06, 0, 0.47, 0.05, 0.25, 0x2b4f9c);
-    g.boxC(-0.02, 0.18, 0, 0.24, 0.1, 0.22, 0x26364f, { glow: 0xbfd6ff });
+    g.boxC(0, 0.04, 0, 0.46, 0.14, 0.24, SERVICES.police.car);
+    g.boxC(0, 0.06, 0, 0.47, 0.05, 0.25, SERVICES.police.carStripe);
+    g.boxC(-0.02, 0.18, 0, 0.24, 0.1, 0.22, SERVICES.police.carCabin, { glow: DISASTERS.windscreenGlow });
   }
   for (const [wx, wz] of [
     [0.16, 0.13],
@@ -337,7 +337,7 @@ function vehicle(unit: 'fire' | 'police'): BufferGeometry {
     [0.16, -0.13],
     [-0.16, -0.13],
   ] as const) {
-    g.boxC(wx, 0, wz, 0.1, 0.08, 0.04, 0x1d1f24);
+    g.boxC(wx, 0, wz, 0.1, 0.08, 0.04, MATERIAL.tyre);
   }
   return g.build();
 }
@@ -347,12 +347,12 @@ function makeUnits(client: ClientCore): (units: DisastersModel['units'], dt: num
   const material = render.makeMaterial();
   const geos = { fire: vehicle('fire'), police: vehicle('police') };
   const beaconMat = {
-    fire: new MeshBasicMaterial({ color: 0xff3b2f, transparent: true, blending: AdditiveBlending, depthWrite: false }),
-    police: new MeshBasicMaterial({ color: 0x3f7bff, transparent: true, blending: AdditiveBlending, depthWrite: false }),
+    fire: new MeshBasicMaterial({ color: DISASTERS.fireBeacon, transparent: true, blending: AdditiveBlending, depthWrite: false }),
+    police: new MeshBasicMaterial({ color: DISASTERS.policeBeacon, transparent: true, blending: AdditiveBlending, depthWrite: false }),
   };
   const ringMat = {
-    fire: new MeshBasicMaterial({ color: 0xff6a3d, transparent: true, opacity: 0.55, side: DoubleSide, depthWrite: false }),
-    police: new MeshBasicMaterial({ color: 0x5c8dff, transparent: true, opacity: 0.55, side: DoubleSide, depthWrite: false }),
+    fire: new MeshBasicMaterial({ color: DISASTERS.fireHalo, transparent: true, opacity: 0.55, side: DoubleSide, depthWrite: false }),
+    police: new MeshBasicMaterial({ color: DISASTERS.policeHalo, transparent: true, opacity: 0.55, side: DoubleSide, depthWrite: false }),
   };
   const ringGeo = new RingGeometry(0.9, 1.05, 32);
   const beaconGeo = new CylinderGeometry(0.06, 0.06, 0.06, 6);

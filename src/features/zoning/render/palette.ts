@@ -1,5 +1,8 @@
-/** Colour styles of zone buildings by class, era, wealth tier and condition (SPEC 11.4). */
-import { mixColor, shade } from '@core/render';
+/**
+ * Colour styles of zone buildings by class, era, wealth tier and condition (SPEC 11.4).
+ * The colours themselves live in `ZONES` in the core palette; this module only picks them.
+ */
+import { ZONES, mixColor, shade } from '@core/render';
 import type { ZoneClass } from '../contracts';
 
 export type BuildMode = 'ok' | 'build' | 'aband';
@@ -37,31 +40,9 @@ export interface Style {
   seed: number;
 }
 
-const R_WALLS = [
-  [0xb4634a, 0xc98d62, 0xa4553f, 0xd2b48c],
-  [0xe2d6bf, 0xd8c4a2, 0xcdb894, 0xead9c2],
-  [0xf0e6d6, 0xe8d0b4, 0xdce6d4, 0xf4dcc4],
-];
-const R_ROOFS = [
-  [0x7a3b2e, 0x6b4a3a, 0x8a4b33, 0x5d4636],
-  [0x8b5e3c, 0x6f6a64, 0x9a6a46, 0x75624f],
-  [0x4f5a52, 0x46524a, 0x5a6b5c, 0x6a5848],
-];
-const C_WALLS = [
-  [0xc7a27c, 0xb88a64, 0xd6c3a5, 0xa97c5a],
-  [0xc9ccd0, 0xb7bcc2, 0xd8d6cf, 0xa9b0b8],
-  [0x4f86a8, 0x3e7a96, 0x5d9ab8, 0x2f6f8f],
-];
-const C_ACCENTS = [0x2fa3b5, 0x3a7bd5, 0x46c2c8, 0x2b8a9e];
-const C_SIGNS = [0xff5fa2, 0x5ff2e8, 0xffd23f, 0x7fb2ff];
-const I_WALLS = [0xb9b2a3, 0xa8a49b, 0xc4b994, 0x9c9488];
-const I_ACCENTS = [0xd9b43c, 0x9a5b3a, 0xc9a227, 0xb36b3a];
-const I_ROOFS = [0x7d8189, 0x6c7178, 0x8a7d6a, 0x747a70];
-const LOTS: Record<ZoneClass, readonly number[]> = {
-  r: [0x7aa85a, 0x83b263, 0x8fbd6c],
-  c: [0x9d9a93, 0xaaa69d, 0xb6b2a8],
-  i: [0x8a877f, 0x918d84, 0x9a958b],
-};
+const R = ZONES.residential;
+const C = ZONES.commercial;
+const I = ZONES.industrial;
 
 /** Stable small hash of the spec, for window patterns. */
 export function specSeed(s: BuildingSpec): number {
@@ -82,27 +63,27 @@ export function styleOf(s: BuildingSpec): Style {
   let glow: number;
   let sign = 0;
   if (s.cls === 'r') {
-    wall = R_WALLS[era]![v]!;
-    wall2 = R_WALLS[era]![(v + 2) & 3]!;
-    roof = R_ROOFS[era]![v]!;
-    accent = [0x4f9d5a, 0x6abf69, 0x3f8a4f, 0x58a860][v]!;
-    win = era === 2 ? 0x3d5568 : 0x2f3b4a;
-    glow = 0xffd98a;
+    wall = R.walls[era]![v]!;
+    wall2 = R.walls[era]![(v + 2) & 3]!;
+    roof = R.roofs[era]![v]!;
+    accent = R.accents[v]!;
+    win = era === 2 ? R.windowGlass : R.window;
+    glow = R.glow;
   } else if (s.cls === 'c') {
-    wall = C_WALLS[era]![v]!;
-    wall2 = C_WALLS[era]![(v + 1) & 3]!;
-    roof = era === 2 ? 0x5b6670 : 0x6f7378;
-    accent = C_ACCENTS[v]!;
-    win = era === 2 ? 0x9fd3e6 : era === 1 ? 0x4a6f8a : 0x34485c;
-    glow = era === 0 ? 0xffd690 : 0xd8ecff;
-    sign = C_SIGNS[(v + s.stage) & 3]!;
+    wall = C.walls[era]![v]!;
+    wall2 = C.walls[era]![(v + 1) & 3]!;
+    roof = era === 2 ? C.roofGlass : C.roof;
+    accent = C.accents[v]!;
+    win = C.windows[era]!;
+    glow = era === 0 ? C.glowOld : C.glow;
+    sign = C.signs[(v + s.stage) & 3]!;
   } else {
-    wall = I_WALLS[v]!;
-    wall2 = I_WALLS[(v + 1) & 3]!;
-    roof = I_ROOFS[v]!;
-    accent = I_ACCENTS[(v + era) & 3]!;
-    win = 0x3a4048;
-    glow = 0xffc56b;
+    wall = I.walls[v]!;
+    wall2 = I.walls[(v + 1) & 3]!;
+    roof = I.roofs[v]!;
+    accent = I.accents[(v + era) & 3]!;
+    win = I.window;
+    glow = I.glow;
   }
   wall = shade(wall, tierShade);
   wall2 = shade(wall2, tierShade);
@@ -111,13 +92,13 @@ export function styleOf(s: BuildingSpec): Style {
     wall,
     wall2,
     roof,
-    flat: shade(mixColor(roof, 0x8a8a86, 0.55), 1.05),
+    flat: shade(mixColor(roof, ZONES.flatMix, 0.55), 1.05),
     trim: shade(wall, 0.72),
     accent,
     win,
     glow,
     lit,
-    lot: LOTS[s.cls][tier]!,
+    lot: ZONES.lots[s.cls][tier]!,
     sign,
     aband: false,
     tier,
@@ -125,18 +106,18 @@ export function styleOf(s: BuildingSpec): Style {
     seed: specSeed(s),
   };
   if (s.mode === 'aband') {
-    const grime = 0x5f5a54;
+    const grime = ZONES.grime;
     style.wall = shade(mixColor(wall, grime, 0.55), 0.7);
     style.wall2 = shade(mixColor(wall2, grime, 0.55), 0.7);
     style.roof = shade(mixColor(roof, grime, 0.5), 0.6);
     style.flat = shade(style.flat, 0.6);
     style.trim = shade(style.trim, 0.6);
     style.accent = shade(mixColor(accent, grime, 0.6), 0.6);
-    style.win = 0x4a3826;
+    style.win = ZONES.abandWindow;
     style.glow = 0;
     style.lit = 0;
     style.sign = 0;
-    style.lot = mixColor(style.lot, 0x6e6658, 0.6);
+    style.lot = mixColor(style.lot, ZONES.abandLot, 0.6);
     style.aband = true;
   }
   return style;

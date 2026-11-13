@@ -1,5 +1,6 @@
 export * from './constants';
 export * from './geo';
+export * from './palette';
 export * from './materials';
 export * from './camera';
 export * from './picking';
@@ -9,5 +10,9 @@ export * from './structureViews';
 export * from './overlays';
 export * from './particles';
 export * from './lighting';
+export * from './postfx';
+export * from './outlines';
+export * from './gradePass';
+export * from './tiltShift';
 export * from './highlight';
 export * from './renderer';
