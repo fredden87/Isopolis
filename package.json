@@ -15,10 +15,11 @@
     "test:e2e": "playwright test",
     "soak": "vitest run --config vitest.soak.config.ts",
     "shot": "node scripts/shot.mjs",
-    "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run soak && npm run test:e2e",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run test:server && npm run build && npm run soak && npm run test:e2e",
     "demo:build": "vite-node scripts/build-demo.ts",
     "assets:build": "node scripts/build-assets.mjs",
-    "assets:check": "vite-node scripts/check-assets.ts"
+    "assets:check": "vite-node scripts/check-assets.ts",
+    "test:server": "npm --prefix server ci --no-audit --no-fund --silent && npm --prefix server run typecheck && npm --prefix server test"
   },
   "dependencies": {
     "n8ao": "^2.0.2",

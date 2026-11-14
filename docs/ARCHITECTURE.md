@@ -349,6 +349,17 @@ the same code.
   future (`SimCore.saveVolatile()`: undo records, notice cooldowns; the speed, the queue, `upTo`).
   With multiplayer on, every follower reports per-slice hashes (`SimCore.hashBySlice()`) at each
   month start; the host resyncs a guest whose hashes differ and logs which slices differed.
+- **Relay** (`server/`, `core/net/relay.ts`, `core/net/wsTransport.ts`; `docs/SELF_HOSTING.md`). A
+  self-hosted Node.js server that runs a `Sequencer` per room but no simulation, and speaks the host's
+  messages, so a player in a relay room is a `GuestSession` (`RelaySession`) whose host is the peer
+  `relay`. What the host's own simulation did for `HostSession`, the room asks of its **clock**, the
+  first online player: its local `Sequencer` paces as a pacer only (its frames become `tick` requests,
+  `Sequencer.extendTo` on the server, `observe` on the pacer), it answers snapshot requests, and its
+  month digests are the reference for hash checks. The room keeps the latest snapshot and every frame
+  since on disk, so a player can join with nobody online. New game and load: the host player `hold`s
+  the room, runs the command in its own simulation and uploads the city (`replace`). The server
+  imports `core/net/sequencer.ts`, `rules.ts` and `protocol.ts` by relative path, so those (and what
+  they import) must stay free of the DOM.
 - **Rules for slices.** Simulation code must stay deterministic (lint rule 5 in
   `scripts/check-architecture.mjs`, which also covers every file simulation code imports): no
   `Math.sin/cos/exp/pow/hypot/atan2`, `**`, `Math.random`, `Date`, `Intl` or `toLocaleString`; use
