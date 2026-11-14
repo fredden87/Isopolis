@@ -10,6 +10,7 @@ import { GLOW, GeoBuilder, MATERIAL, VEHICLES, assetUrls, shade, type AssetStore
 import { hash01 } from '@core/tick';
 import { TRANSPORT_DEFS, TRANSPORT_LAYERS, TRANSPORT_TUNNEL_LAYER } from '../contracts';
 import { layerData } from '../rules';
+import { pickTrainRoutes, routeKey, stepShuttle } from './trainRoutes';
 import { bridgeDeck, connections, DX, DZ, NET_CROSSING, NET_HIGHWAY, NET_NONE, NET_RAIL, netAt, OPPOSITE, type BridgeInfo } from './shape';
 
 const CAR_COLORS = VEHICLES.cars;
@@ -80,6 +81,8 @@ interface Mover {
 }
 
 interface Train {
+  /** The route's identity (see routeKey): a refresh keeps the train when its route is unchanged. */
+  key: string;
   points: Array<[number, number, number]>;
   /** Cumulative arc length at each point. */
   arc: number[];
@@ -119,6 +122,7 @@ export function registerVehicles(client: ClientCore): void {
   let totalWeight = 0;
   let trafficDirty = true;
   let fleetDirty = true;
+  let trainsDirty = true;
   let decksDirty = true;
   let deckCache = new Map<number, BridgeInfo | null>();
   let since = 0;
@@ -132,10 +136,13 @@ export function registerVehicles(client: ClientCore): void {
   const caps = (): { cars: number; buses: number; trains: number } => CAPS[render.quality];
 
   const removeMover = (v: Mover): void => v.pool.remove(v.handle);
+  const removeTrain = (t: Train): void => {
+    for (const h of t.handles) h.pool.remove(h.handle);
+  };
   const clearAll = (): void => {
     for (const c of cars) removeMover(c);
     for (const b of buses) removeMover(b);
-    for (const t of trains) for (const h of t.handles) h.pool.remove(h.handle);
+    for (const t of trains) removeTrain(t);
     cars = [];
     buses = [];
     trains = [];
@@ -145,6 +152,7 @@ export function registerVehicles(client: ClientCore): void {
     clearAll();
     trafficDirty = true;
     fleetDirty = true;
+    trainsDirty = true;
     decksDirty = true;
   });
   world.onLayer((id) => {
@@ -152,15 +160,18 @@ export function registerVehicles(client: ClientCore): void {
     if (id === 'surface' || id === TRANSPORT_TUNNEL_LAYER) {
       trafficDirty = true;
       fleetDirty = true;
+      trainsDirty = true;
       decksDirty = true;
     }
     if (id === TRANSPORT_LAYERS.deck || id === 'heights') decksDirty = true;
   });
   world.onStructures(() => {
     fleetDirty = true;
+    trainsDirty = true;
   });
   render.onQuality(() => {
     fleetDirty = true;
+    trainsDirty = true;
   });
 
   const refreshCandidates = (): void => {
@@ -257,8 +268,6 @@ export function registerVehicles(client: ClientCore): void {
     fleetDirty = false;
     for (const b of buses) removeMover(b);
     buses = [];
-    for (const t of trains) for (const h of t.handles) h.pool.remove(h.handle);
-    trains = [];
     const cap = caps();
     // Buses: around every working depot.
     for (const s of world.structures.values()) {
@@ -280,17 +289,33 @@ export function registerVehicles(client: ClientCore): void {
         }
       }
     }
-    // Trains: a shuttle from every station to the farthest station on its line.
-    const routes = new Set<string>();
+  };
+
+  /**
+   * Trains: a shuttle from a station to the farthest station on its line, one per line. Runs on
+   * every change that might move track or stations (the city changes structures and surface
+   * all the time), so a train whose route is unchanged keeps where it is and where it heads;
+   * only new, changed or removed routes add or drop trains.
+   */
+  const refreshTrains = (): void => {
+    trainsDirty = false;
+    const cap = caps();
+    const found: number[][] = [];
+    const seen = new Set<string>();
     for (const s of world.structures.values()) {
-      if (trains.length >= cap.trains) break;
       if (s.key !== TRANSPORT_DEFS.railStation || s.state & S_CONSTRUCTING) continue;
       const route = railRoute(world, s.x, s.y, s.w, s.h);
       if (!route) continue;
-      const key = `${Math.min(route.start, route.end)}:${Math.max(route.start, route.end)}`;
-      if (routes.has(key)) continue;
-      routes.add(key);
-      const points = route.tiles.map((i): [number, number, number] => {
+      const key = routeKey(route.tiles);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      found.push(route.tiles);
+    }
+    const old = new Map(trains.map((t) => [t.key, t]));
+    const next: Train[] = [];
+    for (const r of pickTrainRoutes(found, cap.trains)) {
+      const tiles = found[r]!;
+      const points = tiles.map((i): [number, number, number] => {
         const x = world.xOf(i) + 0.5;
         const z = world.yOf(i) + 0.5;
         const b = bridgeDeck(world, i, deckCache);
@@ -304,9 +329,23 @@ export function registerVehicles(client: ClientCore): void {
       }
       const length = arc[arc.length - 1]!;
       if (length < 2) continue;
+      const key = routeKey(tiles);
+      const kept = old.get(key);
+      if (kept) {
+        // Same tiles, so the same length: only the heights may have changed.
+        old.delete(key);
+        kept.points = points;
+        kept.arc = arc;
+        next.push(kept);
+        continue;
+      }
       const handles = [pools.cab, pools.wagon, pools.cab].map((pool) => ({ pool, handle: pool.add(m.identity()) }));
-      trains.push({ points, arc, length, pos: 0.55 + hash01(s.x, s.y) * (length - 1.1), dir: 1, wait: 0, handles });
+      const sx = world.xOf(tiles[0]!);
+      const sy = world.yOf(tiles[0]!);
+      next.push({ key, points, arc, length, pos: 0.55 + hash01(sx, sy) * (length - 1.1), dir: 1, wait: 0, handles });
     }
+    for (const t of old.values()) removeTrain(t);
+    trains = next;
   };
 
   const trainAt = (t: Train, s: number): { x: number; y: number; z: number; angle: number } => {
@@ -334,6 +373,7 @@ export function registerVehicles(client: ClientCore): void {
       refreshCandidates();
     }
     if (fleetDirty) refreshFleet();
+    if (trainsDirty) refreshTrains();
     const moving = render.simRate > 0 ? dt : 0;
     // Cars.
     const cap = caps();
@@ -374,17 +414,7 @@ export function registerVehicles(client: ClientCore): void {
     // Trains.
     const bores = tun();
     for (const t of trains) {
-      if (t.wait > 0) t.wait -= moving;
-      else t.pos += t.dir * moving * 1.6;
-      const lo = 0.55;
-      const hi = t.length - 0.55;
-      if (t.pos >= hi || t.pos <= lo) {
-        t.pos = Math.max(lo, Math.min(hi, t.pos));
-        if (t.wait <= 0) {
-          t.dir = -t.dir;
-          t.wait = 2.5;
-        }
-      }
+      stepShuttle(t, moving, t.length);
       for (let w = 0; w < 3; w++) {
         const at = trainAt(t, t.pos + (w - 1) * 0.5);
         q.setFromAxisAngle(UP, at.angle);
