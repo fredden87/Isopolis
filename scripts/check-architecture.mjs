@@ -3,6 +3,11 @@
 //  2. A slice imports only from core/, from itself, and from other slices' contracts.ts.
 //  3. Code under any sim/ folder never imports Three.js and never touches the DOM.
 //  4. No utils/ or common/ dumping grounds; no top-level sim/, render/ or ui/ folders.
+//  5. Determinism (docs/MULTIPLAYER_PLAN.md step 0.3): simulation code runs in every player's
+//     browser in lockstep, so it may not use functions whose results differ between JavaScript
+//     engines or machines: transcendental Math functions, `**`, Math.random, Date,
+//     performance.now (profiling in scheduler.ts only), Intl and toLocaleString. Use the
+//     helpers in core/sim/detMath.ts instead.
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { join, relative, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,6 +89,39 @@ for (const file of walk(src)) {
       problems.push(`${rel}: sim code touches the DOM`);
     }
   }
+}
+
+/** Files that run inside the deterministic simulation (and the config they import). */
+function isDeterministic(rel) {
+  if (/\.test\.ts$/.test(rel)) return false;
+  if (/^features\/[^/]+\/sim\//.test(rel)) return true;
+  if (/^features\/[^/]+\/(config|persistence)\.ts$/.test(rel)) return true;
+  return /^core\/(sim|tick|grid|persistence)\//.test(rel);
+}
+const BANNED = [
+  { re: /\bMath\.(sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|exp|expm1|log|log1p|log2|log10|pow|hypot|cbrt)\b/, what: 'a transcendental Math function (use core/sim/detMath.ts)' },
+  { re: /\*\*/, what: 'the ** operator (engine-dependent, like Math.pow)' },
+  { re: /\bMath\.random\b/, what: 'Math.random (use sim.rng)' },
+  { re: /\bDate\s*[.(]|\bnew\s+Date\b/, what: 'Date' },
+  { re: /\bperformance\.now\b/, what: 'performance.now', allow: ['core/tick/scheduler.ts'] },
+  { re: /\bIntl\b/, what: 'Intl' },
+  { re: /\.toLocale\w*\s*\(/, what: 'toLocaleString (use formatInt from core/sim)' },
+];
+// IndexedDB save slots are browser storage, not simulation state (savedAt is not hashed).
+const DETERMINISM_EXEMPT = new Set(['core/persistence/slots.ts']);
+for (const file of walk(src)) {
+  const rel = posix(relative(src, file));
+  if (!isDeterministic(rel) || DETERMINISM_EXEMPT.has(rel)) continue;
+  const lines = readFileSync(file, 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+    .replace(/\/\/.*$/gm, '')
+    .split('\n');
+  lines.forEach((line, k) => {
+    for (const b of BANNED) {
+      if (b.allow?.includes(rel)) continue;
+      if (b.re.test(line)) problems.push(`${rel}:${k + 1}: simulation code uses ${b.what}`);
+    }
+  });
 }
 
 if (problems.length) {

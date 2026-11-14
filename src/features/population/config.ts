@@ -1,4 +1,5 @@
 /** Population constants. SPEC 18. */
+import { expDet } from '@core/sim';
 
 /** 18 five-year age groups: 0-4, 5-9, ..., 80-84, 85+. */
 export const AGE_GROUPS = 18;
@@ -51,5 +52,5 @@ export const START_EQ = 40;
 export function deathRate(k: number, lifeExpectancy: number): number {
   if (k < 10) return 0;
   const mid = k === AGE_GROUPS - 1 ? 90 : k * 5 + 2.5;
-  return Math.min(0.95, 0.08 * Math.exp((mid - lifeExpectancy) / 8));
+  return Math.min(0.95, 0.08 * expDet((mid - lifeExpectancy) / 8));
 }

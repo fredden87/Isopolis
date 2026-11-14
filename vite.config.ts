@@ -40,7 +40,14 @@ export default defineConfig({
   resolve: { alias: { '@core': r('./src/core'), '@features': r('./src/features') } },
   worker: { format: 'es' },
   // Assets are fetched as files, never inlined into the script bundle.
-  build: { target: 'es2022', chunkSizeWarningLimit: 1500, sourcemap: false, assetsInlineLimit: 0 },
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 1500,
+    sourcemap: false,
+    assetsInlineLimit: 0,
+    // sim.html: the simulation worker without the renderer (cross-browser determinism test).
+    rollupOptions: { input: { main: r('./index.html'), sim: r('./sim.html') } },
+  },
   server: { host: '127.0.0.1' },
   test: {
     include: ['src/**/*.test.ts', 'tests/integration/**/*.test.ts'],

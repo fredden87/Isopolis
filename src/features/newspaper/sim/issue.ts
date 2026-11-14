@@ -1,4 +1,5 @@
 /** Builds a monthly newspaper issue from simulation state and the month's notices. Pure. SPEC 26. */
+import { formatInt } from '@core/sim';
 import type { NoticeKind } from '@core/sim';
 import { hash3 } from '@core/tick';
 import { COLUMNISTS, CONCERNS, FILLERS, MILESTONES, STREETS, type Concern, type CopyContext } from '../config';
@@ -54,8 +55,8 @@ export interface BuiltIssue {
 }
 
 const fin = (v: number, fallback = 0): number => (Number.isFinite(v) ? v : fallback);
-const int = (n: number): string => Math.round(n).toLocaleString('en-US');
-const money = (n: number): string => (n < 0 ? '-¤' : '¤') + Math.abs(Math.round(n)).toLocaleString('en-US');
+const int = (n: number): string => formatInt(Math.round(n));
+const money = (n: number): string => (n < 0 ? '-¤' : '¤') + formatInt(Math.abs(Math.round(n)));
 const pct = (r: number): string => `${Math.round(r * 100)}%`;
 const avgTax = (t: PollInputs['taxes']): number => (fin(t.r, 7) + fin(t.c, 7) + fin(t.i, 7)) / 3;
 

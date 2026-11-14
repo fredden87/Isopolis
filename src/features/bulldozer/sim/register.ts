@@ -1,4 +1,5 @@
 /** Simulation part of the bulldozer slice: clearing and the demolition charge (SPEC 7). */
+import { formatInt } from '@core/sim';
 import { fail, ok } from '@core/bus';
 import type { SimCore } from '@core/sim';
 import { DisastersCommands } from '@features/disasters/contracts';
@@ -7,7 +8,7 @@ import { BLAST_COST, BLAST_FIRE_CHANCE, BLAST_RADIUS, BULLDOZE_BUDGET, NETWORK_S
 import { BulldozerCommands } from '../contracts';
 import { planClear, planSize, type ClearView } from '../plan';
 
-const notEnoughFunds = (cost: number): string => `Not enough funds (needs ¤${cost.toLocaleString('en-US')})`;
+const notEnoughFunds = (cost: number): string => `Not enough funds (needs ¤${formatInt(cost)})`;
 
 /** The simulation's view for the clear planner. */
 function simView(sim: SimCore): ClearView {

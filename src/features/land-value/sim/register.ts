@@ -1,5 +1,5 @@
 import { SURFACE_NONE, SURFACE_RUBBLE } from '@core/grid';
-import { CoreEvents, type SimCore } from '@core/sim';
+import { CoreEvents, dist, type SimCore } from '@core/sim';
 import { Phase } from '@core/tick';
 import { BudgetQ } from '@features/budget/contracts';
 import { CrimeQ } from '@features/crime/contracts';
@@ -126,7 +126,7 @@ export function registerSim(sim: SimCore): void {
         if (pollution) v -= POLLUTION_WEIGHT * pollution.at(i);
         if (crime) v -= CRIME_WEIGHT * crime.at(i);
         if (transport) v -= TRAFFIC_WEIGHT * transport.trafficAt(i);
-        if (popSum > 0) v += centreTerm(Math.hypot(x + 0.5 - cx, y + 0.5 - cy), centreRadius);
+        if (popSum > 0) v += centreTerm(dist(x + 0.5 - cx, y + 0.5 - cy), centreRadius);
         raw[i] = v;
       }
     }

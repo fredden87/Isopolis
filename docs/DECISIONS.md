@@ -62,3 +62,10 @@ One line per non-obvious decision, with its rationale.
 - **Moving parts are exported without a ground.** A node is built around its own joint: Mossback's leg hangs below its hip, a rotor's lower blades are below its hub. The exporter's "below the ground is hidden" rule and the ground plane of the bake applied to nodes too, which removed the legs and darkened rotors and the halo; nodes are now culled and baked in the open, and a node marked `free` (the wind rotor, which turns over) also keeps its downward faces.
 - **Far trees keep a three-sided trunk.** The far tree is what `low` and `medium` draw at every zoom; without a trunk its crown floated 0.1 tile above the ground. `parts.stem()` adds a six-triangle post inside the 16-triangle budget.
 
+
+## Multiplayer
+
+- **Deterministic maths is a table, not a ported libm.** Lockstep needs bit-identical simulations in V8, SpiderMonkey and JavaScriptCore; the spec only approximates `Math.sin/cos/exp/hypot/atan2/pow`. Headings are integer angles (256 per turn) read from a table of 65 fixed decimal constants; smooth curves interpolate the same table; `expDet` uses only + − × ÷. `Math.sqrt` is kept: it is correctly rounded everywhere. Gameplay changed only by rounding (no re-tuning was needed: the soak and the balance tests pass unchanged).
+- **The determinism lint also bans `**` and covers `features/*/config.ts`.** `**` is `Math.pow` in disguise, and config files hold formulas the simulation runs (`deathRate` used `Math.exp`).
+- **Cross-browser determinism runs on `sim.html`.** The page boots only the production worker and a `SimClient`; headless Firefox on a machine without a GPU cannot create a WebGL context, and the test needs none.
+- **The relay is self-hosted (owner's decision).** Phase 4 is a Node.js WebSocket server in `server/` that the owner runs on their own machine, not a Cloudflare Durable Object. It keeps the plan's design: sequencer only, no simulation, no timers while idle.

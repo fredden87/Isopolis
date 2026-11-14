@@ -1,6 +1,9 @@
 /** Persistent disaster state, its defaults, (de)serialization and the random-occurrence rules (SPEC 23). */
+import { radiansToSteps, wrapAngle } from '@core/sim';
 import { DIFFICULTY_FACTOR, DISASTER_INFO, RANDOM_GRACE_MONTHS, RANDOM_MIN_POPULATION, RIOT_CRIME, RIOT_UNEMPLOYMENT, SUMMER_MONTHS } from '../config';
 import { DISASTER_KINDS, type DisasterKind } from '../contracts';
+
+const radiansToAngle = (rad: number): number => wrapAngle(Math.round(radiansToSteps(rad)));
 
 /**
  * One disaster in progress. A single record type keeps the save format flat; the meaning of
@@ -76,8 +79,11 @@ export function saveState(s: DisasterState): DisasterState {
 
 const num = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 
-/** Restores state from save data, dropping anything malformed. */
-export function loadState(raw: unknown): DisasterState {
+/**
+ * Restores state from save data, dropping anything malformed. Version 1 saves stored mover
+ * headings in radians; version 2 stores integer angles (256 per turn).
+ */
+export function loadState(raw: unknown, version = 2): DisasterState {
   const d = (raw ?? {}) as Partial<DisasterState>;
   const s = defaultState();
   s.enabled = d.enabled !== false;
@@ -90,7 +96,7 @@ export function loadState(raw: unknown): DisasterState {
         age: num(a.age, 0),
         x: num(a.x, 0),
         y: num(a.y, 0),
-        heading: num(a.heading, 0),
+        heading: version < 2 ? radiansToAngle(num(a.heading, 0)) : wrapAngle(num(a.heading, 0)),
         travel: num(a.travel, 0),
         phase: num(a.phase, 0),
         power: num(a.power, 0),

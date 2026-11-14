@@ -1,7 +1,7 @@
 /** Simulation part of the terrain slice: map generation, sculpting and sea level (SPEC 6). */
 import { fail, ok, type CommandResult } from '@core/bus';
 import { SURFACE_NONE, WATER_FRESH, WATER_NONE, WATER_SALT } from '@core/grid';
-import { CoreEvents, type SimCore } from '@core/sim';
+import { CoreEvents, type SimCore, formatInt } from '@core/sim';
 import { MAX_TREES, SEA_LEVEL_MAX, SEA_LEVEL_MIN, TERRAIN_BUDGET } from '../config';
 import { TerrainCommands, type SculptTool } from '../contracts';
 import { generateTerrain, normalizeParams } from './generate';
@@ -13,7 +13,7 @@ export interface TerrainState {
   coastEdge: number;
 }
 
-const notEnoughFunds = (cost: number): string => `Not enough funds (needs ¤${cost.toLocaleString('en-US')})`;
+const notEnoughFunds = (cost: number): string => `Not enough funds (needs ¤${formatInt(cost)})`;
 
 /** Registers the simulation part of the terrain slice. */
 export function registerSim(sim: SimCore): void {

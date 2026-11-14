@@ -313,3 +313,45 @@ pass would pay.
 10. `docs/ARCHITECTURE.md` has "Crafted models" and "How to add a crafted model"; `docs/DECISIONS.md`
     records the decisions, including the ones that differ from the plan.
 
+
+# Multiplayer (docs/MULTIPLAYER_PLAN.md), branch `multiplayer`
+
+Work log of the one-run multiplayer session (`docs/multiplayer-oneshot-prompt.md`). Read this and
+the status column of the plan first when resuming.
+
+## Owner decisions during the run
+
+- 2026-11-14: **the relay server is self-hosted, no Cloudflare.** Phase 4 was rewritten: a Node.js
+  WebSocket server in `server/` that the owner runs themselves (Docker / systemd), sequencer only,
+  rooms persisted to disk. No Wrangler, Miniflare or Durable Object anywhere.
+
+## Measurements before any change (baseline commit 3c61552)
+
+- Warp, headless host loop on the demo city (`npx vite-node scripts/measure-warp-node.ts -- --seconds 10`,
+  random disasters off): 2,021 / 2,122 / 2,070 ticks/s (median 2,070). The machine is shared (load
+  average about 8), so the browser measurement (`scripts/measure-warp.mjs`, worker Perf model) swung
+  between 950 and 5,150 ticks/s on the same build and is not used for the comparison.
+
+## Phase 0: determinism audit (done)
+
+- `core/sim/detMath.ts`: 256-step sine table (65 fixed decimal constants, the rest by symmetry),
+  `sinA/cosA/angleOf/wrapAngle`, interpolated `sinTurns/cosTurns`, `expDet` (range reduction plus
+  a Taylor polynomial, basic arithmetic only), `dist/dist2`, `formatInt/formatMoney`.
+- Disasters: headings are integer angles; `Math.hypot <= r` became squared comparisons; the save
+  version of the disasters slice is 2 and migrates radians from version 1. The read model still
+  publishes radians to the renderer.
+- Land value, terrain (river meander, lake rims) and population (`deathRate` used `Math.exp`, not in
+  the plan's list) use the helpers; every `toLocaleString('en-US')` in sim code is `formatInt`.
+- Lint rule 5 in `scripts/check-architecture.mjs` (verified by a throw-away file with seven
+  violations: all seven reported).
+- Sort audit: every comparator is consistent; ES2019 sorts are stable, so ties are deterministic.
+- `SimCore.hashBySlice()` for bisecting divergences.
+- Cross-browser test `tests/e2e/determinism.spec.ts` on the new `sim.html` (the production worker
+  without the renderer: headless Firefox has no WebGL on this machine). The golden file
+  `tests/e2e/determinism.golden.json` is produced by `tests/soak/determinism.soak.ts` (part of
+  `npm run soak`): a 64×64 generated map with hills, coast, river and lakes, the scripted mayor for
+  50 years (2,763 commands, 18,104 residents) and random disasters on, plus forced tornado, cyclone,
+  Mossback, earthquake, flood and fire. **Chromium, Firefox and WebKit all give the 51 golden hashes.**
+- `tests/integration/net.test.ts`: load at tick 300 + same commands = same hash every month to 600.
+- No golden hash was hard-coded anywhere, so no expectation changed.
+- Warp after phase 0 (same script): 1,994 / 2,020 / 1,989 ticks/s (median 1,994, within noise).

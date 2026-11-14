@@ -1,5 +1,5 @@
 import { fail, ok } from '@core/bus';
-import { CoreCommands, CoreEvents, DIFFICULTIES, type SimCore } from '@core/sim';
+import { CoreCommands, CoreEvents, DIFFICULTIES, type SimCore, formatInt } from '@core/sim';
 import { Phase } from '@core/tick';
 import { CrimeQ } from '@features/crime/contracts';
 import { IndustryQ } from '@features/industry/contracts';
@@ -271,7 +271,7 @@ export function registerSim(sim: SimCore): void {
     if (loan > 0) {
       state.bonds.push({ id: state.nextBondId++, principal: loan, rate: START_LOAN_RATE, issuedYear: year });
       sim.treasury.earn(loan, CAT.bond);
-      sim.notify({ text: `A founding bond of ¤${loan.toLocaleString('en-US')} at ${START_LOAN_RATE}% got the city started. The bank sends its regards.`, kind: 'info' });
+      sim.notify({ text: `A founding bond of ¤${formatInt(loan)} at ${START_LOAN_RATE}% got the city started. The bank sends its regards.`, kind: 'info' });
     }
     publish();
   });
@@ -377,7 +377,7 @@ export function registerSim(sim: SimCore): void {
     const k = state.bonds.findIndex((b) => b.id === id);
     if (k < 0) return fail('No such bond');
     const bond = state.bonds[k]!;
-    if (!sim.treasury.canAfford(bond.principal)) return fail(`Not enough funds to repay this bond (needs ¤${bond.principal.toLocaleString('en-US')})`);
+    if (!sim.treasury.canAfford(bond.principal)) return fail(`Not enough funds to repay this bond (needs ¤${formatInt(bond.principal)})`);
     sim.treasury.spend(bond.principal, CAT.bondRepay);
     state.bonds.splice(k, 1);
     publish();
@@ -391,7 +391,7 @@ export function registerSim(sim: SimCore): void {
     state.bailoutUsed = true;
     state.recalled = false;
     state.monthsInDebt = 0;
-    sim.notify({ text: `The state grants a one-off bailout of ¤${BAILOUT.toLocaleString('en-US')}. It will not do so twice.`, kind: 'warn' });
+    sim.notify({ text: `The state grants a one-off bailout of ¤${formatInt(BAILOUT)}. It will not do so twice.`, kind: 'warn' });
     publish();
     return ok();
   });

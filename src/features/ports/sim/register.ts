@@ -1,6 +1,6 @@
 import { fail, ok } from '@core/bus';
 import { S_BURNING, S_CONSTRUCTING, S_DISABLED, S_NO_ACCESS, S_NO_POWER, type Structure } from '@core/grid';
-import { CoreEvents, type SimCore } from '@core/sim';
+import { CoreEvents, type SimCore, formatInt } from '@core/sim';
 import { Phase } from '@core/tick';
 import { PopulationQ } from '@features/population/contracts';
 import { TransportQ } from '@features/transport/contracts';
@@ -208,7 +208,7 @@ export function registerSim(sim: SimCore): void {
     const s = sim.structures.at(i);
     if (!s || !s.key.startsWith('ports.')) return;
     if (s.key === PORT_DEFS.seaport || s.key === PORT_DEFS.airport) {
-      const cap = s.key === PORT_DEFS.seaport ? `${SEAPORT_CAPACITY.toLocaleString('en-US')} industrial jobs` : `${AIRPORT_CAPACITY.toLocaleString('en-US')} commercial jobs`;
+      const cap = s.key === PORT_DEFS.seaport ? `${formatInt(SEAPORT_CAPACITY)} industrial jobs` : `${formatInt(AIRPORT_CAPACITY)} commercial jobs`;
       rows.push({ group: 'Port', label: 'Serves', value: working(s) ? cap : `nothing (${(s.state & BROKEN) !== 0 ? 'not operating' : 'no road access'})` });
     } else {
       rows.push({ group: 'Port', label: 'Military', value: 'Protected federal site' });

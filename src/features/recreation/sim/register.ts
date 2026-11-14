@@ -1,6 +1,6 @@
 /** Simulation part of the recreation slice: park structures and the amenity score. SPEC 17. */
 import { S_BURNING, S_CONSTRUCTING, S_DISABLED, type Structure } from '@core/grid';
-import { CoreEvents, type SimCore } from '@core/sim';
+import { CoreEvents, type SimCore, formatInt } from '@core/sim';
 import { Phase } from '@core/tick';
 import { PopulationQ } from '@features/population/contracts';
 import { amenityPoints, amenityScore, RECREATION_STRUCTURES } from '../config';
@@ -65,7 +65,7 @@ export function registerSim(sim: SimCore): void {
     const s = sim.structures.at(i);
     const def = s ? sim.structures.defs.get(s.key) : undefined;
     if (!s || !def || def.owner !== 'recreation') return;
-    rows.push({ group: 'Recreation', label: 'Amenity', value: `${amenityPoints(def).toLocaleString('en-US')} points` });
+    rows.push({ group: 'Recreation', label: 'Amenity', value: `${formatInt(amenityPoints(def))} points` });
     if (def.landValue) rows.push({ group: 'Recreation', label: 'Land value', value: `+${def.landValue} within ${def.landValueRadius ?? 0} tiles` });
     rows.push({ group: 'Recreation', label: 'City amenity', value: `${Math.round(amenity * 100)}%` });
     if (!working(s)) rows.push({ group: 'Recreation', label: 'Note', value: 'Closed' });

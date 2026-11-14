@@ -1,6 +1,6 @@
 /** Simulation part of the arcologies slice: unlocks by population and the monthly fill. SPEC 24. */
 import { S_BURNING, S_CONSTRUCTING, S_DISABLED, S_NO_POWER, S_NO_WATER, type Structure } from '@core/grid';
-import { CoreEvents, type SimCore } from '@core/sim';
+import { CoreEvents, type SimCore, formatInt } from '@core/sim';
 import { Phase } from '@core/tick';
 import { DemandQ } from '@features/demand/contracts';
 import { PopulationQ } from '@features/population/contracts';
@@ -44,7 +44,7 @@ export function registerSim(sim: SimCore): void {
         unlocked.add(def.key);
         applyLocks();
         if (sim.clock.year >= (def.unlockYear ?? 0)) {
-          sim.notify({ text: `With ${total.toLocaleString('en-US')} residents the city can now build the ${def.name} arcology (Landmarks).`, kind: 'good' });
+          sim.notify({ text: `With ${formatInt(total)} residents the city can now build the ${def.name} arcology (Landmarks).`, kind: 'good' });
         }
       }
       const demandR = sim.queries.tryGet(DemandQ)?.r() ?? 0;
@@ -57,7 +57,7 @@ export function registerSim(sim: SimCore): void {
         const draw = drawFor(pop, def);
         if (pop === s.pop && draw.powerUse === s.powerUse && draw.waterUse === s.waterUse) continue;
         if (pop === capacityOf(def) && s.pop < pop) {
-          sim.notify({ text: `${def.name} is full: ${pop.toLocaleString('en-US')} residents.`, kind: 'good', tile: sim.world.idx(s.x, s.y) });
+          sim.notify({ text: `${def.name} is full: ${formatInt(pop)} residents.`, kind: 'good', tile: sim.world.idx(s.x, s.y) });
         }
         s.pop = pop;
         s.powerUse = draw.powerUse;
@@ -83,7 +83,7 @@ export function registerSim(sim: SimCore): void {
     const def = s ? sim.structures.defs.get(s.key) : undefined;
     if (!s || !def || def.owner !== 'arcologies') return;
     const cap = capacityOf(def);
-    rows.push({ group: 'Arcology', label: 'Residents', value: `${s.pop.toLocaleString('en-US')} of ${cap.toLocaleString('en-US')}` });
+    rows.push({ group: 'Arcology', label: 'Residents', value: `${formatInt(s.pop)} of ${formatInt(cap)}` });
     let trend = 'Steady';
     if (!working(s)) trend = 'Closed';
     else if (s.state & S_NO_POWER) trend = 'Emptying: no power';

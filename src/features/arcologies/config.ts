@@ -1,4 +1,5 @@
 /** Arcologies slice constants, structure definitions and the fill / drain rule. SPEC 24. */
+import { formatInt } from '@core/sim';
 import type { StructureDef } from '@core/grid';
 import { ARCOLOGY_DEFS } from './contracts';
 
@@ -62,7 +63,7 @@ export function needsWater(def: StructureDef): boolean {
   return def.meta?.['noWater'] !== 1;
 }
 export function lockText(def: StructureDef): string {
-  return `Needs ${residentsNeeded(def).toLocaleString('en-US')} residents`;
+  return `Needs ${formatInt(residentsNeeded(def))} residents`;
 }
 
 /**

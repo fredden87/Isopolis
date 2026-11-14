@@ -35,6 +35,7 @@ import { Hasher } from './hash';
 import { InspectRegistry } from './inspect';
 import { ReadModels } from './readModels';
 import { StructureStore } from './structureStore';
+import { formatInt } from './detMath';
 import { Treasury } from './treasury';
 
 export interface City {
@@ -247,6 +248,30 @@ export class SimCore {
     return h.digest();
   }
 
+  /**
+   * The parts of `hash()` one by one (core header, each persisted layer, structures, each slice
+   * serializer), to find which part differs when two simulations diverge.
+   */
+  hashBySlice(): Record<string, string> {
+    const out: Record<string, string> = {};
+    out['core'] = new Hasher()
+      .num(this.world.size)
+      .num(this.world.seaLevel)
+      .num(this.clock.tick)
+      .num(this.clock.startYear)
+      .json(this.rng.state)
+      .json(this.city)
+      .json(this.treasury.save())
+      .digest();
+    for (const layer of this.world.layers.values()) {
+      if (layer.spec.persist === false) continue;
+      out[`layer:${layer.id}`] = new Hasher().bytes(layer.data).digest();
+    }
+    out['structures'] = new Hasher().json(this.structures.save()).digest();
+    for (const s of this.persistence.all()) out[`slice:${s.key}`] = new Hasher().json(s.save()).digest();
+    return out;
+  }
+
   // ---------------------------------------------------------------- internals
 
   private installCommandHooks(): void {
@@ -341,7 +366,7 @@ export class SimCore {
       if (!def) return fail(`Unknown structure: ${key}`);
       const lock = this.lockReason(key);
       if (lock) return fail(lock);
-      if (!this.treasury.canAfford(def.cost)) return fail(`Not enough funds (needs ¤${def.cost.toLocaleString('en-US')})`);
+      if (!this.treasury.canAfford(def.cost)) return fail(`Not enough funds (needs ¤${formatInt(def.cost)})`);
       const s = this.structures.place(key, x, y);
       if (typeof s === 'string') return fail(s);
       this.treasury.spend(def.cost, 'build');
@@ -414,10 +439,10 @@ export class SimCore {
       if (s.state & S_BURNING) flags.push('on fire');
       if (s.state & S_DISABLED) flags.push('not operating');
       rows.push({ group: 'Building', label: 'Status', value: flags.length ? flags.join(', ') : 'operating' });
-      if (s.pop > 0) rows.push({ group: 'Building', label: 'Residents', value: s.pop.toLocaleString('en-US') });
-      if (s.jobs > 0) rows.push({ group: 'Building', label: 'Jobs', value: s.jobs.toLocaleString('en-US') });
-      if (s.powerUse > 0) rows.push({ group: 'Building', label: 'Power draw', value: `${s.powerUse.toLocaleString('en-US')} kW` });
-      if (s.waterUse > 0) rows.push({ group: 'Building', label: 'Water draw', value: `${s.waterUse.toLocaleString('en-US')} kL/mo` });
+      if (s.pop > 0) rows.push({ group: 'Building', label: 'Residents', value: formatInt(s.pop) });
+      if (s.jobs > 0) rows.push({ group: 'Building', label: 'Jobs', value: formatInt(s.jobs) });
+      if (s.powerUse > 0) rows.push({ group: 'Building', label: 'Power draw', value: `${formatInt(s.powerUse)} kW` });
+      if (s.waterUse > 0) rows.push({ group: 'Building', label: 'Water draw', value: `${formatInt(s.waterUse)} kL/mo` });
       if (def?.maintenance) rows.push({ group: 'Building', label: 'Upkeep', value: `¤${def.maintenance}/mo` });
     }, 0);
   }
@@ -425,7 +450,7 @@ export class SimCore {
 
 /** Convenience for slices: wraps a handler so it only runs while the player can afford `cost`. */
 export function charge<R>(sim: SimCore, cost: number, category: string, run: () => CommandResult<R>): CommandResult<R> {
-  if (!sim.treasury.canAfford(cost)) return fail(`Not enough funds (needs ¤${cost.toLocaleString('en-US')})`);
+  if (!sim.treasury.canAfford(cost)) return fail(`Not enough funds (needs ¤${formatInt(cost)})`);
   const result = run();
   if (result.ok) sim.treasury.spend(cost, category);
   return result;
