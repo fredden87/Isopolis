@@ -4,7 +4,7 @@
  * needs no internet; the sessions, the sequencer and both simulations are the real ones.
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { exec, expectNoErrors, hash, open, state, trackErrors, type Errors } from './helpers';
+import { exec, expectNoErrors, hash, lookAt, menu, open, shot, state, tilePx, trackErrors, type Errors } from './helpers';
 
 async function hostGame(page: Page): Promise<string> {
   await open(page, '?autostart&size=64&seed=7&flat&quality=low');
@@ -99,10 +99,13 @@ test.describe('multiplayer', () => {
     const link = await hostGame(page);
     const guest = await joinGame(context, link, 'Ola');
     await guest.page.evaluate(() => {
-      const w = window as unknown as { __resyncs: string[] };
+      const w = window as unknown as { __resyncs: string[]; __resyncAt: number[] };
       w.__resyncs = [];
+      w.__resyncAt = [];
       window.__iso!.multiplayer!.session!.on((e) => {
-        if (e.type === 'resynced') w.__resyncs.push(e.reason);
+        if (e.type !== 'resynced') return;
+        w.__resyncs.push(e.reason);
+        w.__resyncAt.push(e.tick);
       });
     });
     expect((await exec(guest.page, 'core.debugDesync', { funds: 7777 })).ok).toBe(true);
@@ -110,9 +113,10 @@ test.describe('multiplayer', () => {
     const start = (await state(page)).tick;
     await exec(page, 'core.setSpeed', { speed: 3 });
     await expect.poll(() => guest.page.evaluate(() => (window as unknown as { __resyncs: string[] }).__resyncs.length), { timeout: 30000 }).toBeGreaterThan(0);
-    const found = (await state(page)).tick;
-    // Detected at the first month start after the divergence (plus the time the report travels).
-    expect(found - start).toBeLessThanOrEqual(24 + 12);
+    // Detected at the first month start after the divergence; the snapshot is taken when the report
+    // arrives (a few ticks of travel at Sprint).
+    const found = await guest.page.evaluate(() => (window as unknown as { __resyncAt: number[] }).__resyncAt[0]!);
+    expect(found - start).toBeLessThanOrEqual(24 + 8);
     await settle(page, [guest.page]);
     expect(await hash(guest.page)).toBe(await hash(page));
     expect(await guest.page.evaluate(() => (window as unknown as { __resyncs: string[] }).__resyncs[0])).toBe('desync');
@@ -151,6 +155,52 @@ test.describe('multiplayer', () => {
     // A guest cannot replace the shared city, but can keep a copy of it.
     expect((await exec(guest.page, 'core.newGame', { size: 64 })).ok).toBe(false);
     expect((await exec(guest.page, 'core.save')).ok).toBe(true);
+    expectNoErrors(errors);
+    expectNoErrors(guest.errors);
+  });
+
+  test('co-op features in the game: players with colours, cursors, chat, roles, speed rules and named notices', async ({ page, context }) => {
+    const errors = trackErrors(page);
+    const link = await hostGame(page);
+    const guest = await joinGame(context, link, 'Ola');
+    // Players window with both players and their colours.
+    await menu(page, 'multiplayer', 'players');
+    await expect(page.locator('.mp-player')).toHaveCount(2);
+    await expect(page.locator('.mp-player[data-player="1"] .mp-name')).toHaveText('Ola');
+    const colours = await page.locator('.mp-player .mp-dot').evaluateAll((els) => els.map((e) => (e as HTMLElement).style.background));
+    expect(new Set(colours).size).toBe(2);
+    await expect(page.locator('.mp-badge')).toContainText('Hosting');
+    await expect(guest.page.locator('.mp-badge')).toContainText('Connected');
+    // The guest's cursor shows on the host's map with their name.
+    await lookAt(guest.page, 30, 30);
+    await lookAt(page, 30, 30);
+    const p = await tilePx(guest.page, 30, 30);
+    await guest.page.mouse.move(p.x, p.y);
+    await guest.page.mouse.move(p.x + 4, p.y + 2);
+    await expect(page.locator('.mp-cursor[data-player="1"]')).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('.mp-cursor[data-player="1"] .mp-cursor-label')).toContainText('Ola');
+    // Chat, outside the simulation.
+    await menu(guest.page, 'multiplayer', 'chat');
+    await guest.page.fill('.mp-chat-input', 'Hello from Ola');
+    await guest.page.press('.mp-chat-input', 'Enter');
+    await expect.poll(() => page.evaluate(() => window.__iso!.multiplayer!.chatLog.map((m) => m.text))).toContain('Hello from Ola');
+    // A building by the guest makes a notice that names them.
+    expect((await exec(guest.page, 'core.placeStructure', { key: 'services.police', x: 30, y: 30 })).ok).toBe(true);
+    await expect(page.locator('.iso-ticker-text')).toContainText('Ola opened the', { timeout: 10000 });
+    await shot(page, '19-multiplayer-host');
+    await shot(guest.page, '20-multiplayer-guest');
+    // Speed: the host decides by default; the room can open it up.
+    expect((await exec(guest.page, 'core.setSpeed', { speed: 2 })).ok).toBe(false);
+    await page.selectOption('[data-mp-option="speed"]', 'anyone');
+    await expect.poll(() => guest.page.evaluate(() => window.__iso!.multiplayer!.session!.options.speed)).toBe('anyone');
+    expect((await exec(guest.page, 'core.setSpeed', { speed: 2 })).ok).toBe(true);
+    await expect.poll(async () => (await state(page)).speed).toBe(2);
+    // Roles: the host makes the guest a viewer, who can then not build.
+    await page.selectOption('[data-mp-role="1"]', 'viewer');
+    await expect.poll(() => guest.page.evaluate(() => window.__iso!.multiplayer!.session!.role)).toBe('viewer');
+    expect(await exec(guest.page, 'transport.build', { kind: 'road', tiles: row(2, 9, 2) })).toEqual({ ok: false, error: 'Viewers cannot change the city' });
+    await settle(page, [guest.page]);
+    expect(await hash(guest.page)).toBe(await hash(page));
     expectNoErrors(errors);
     expectNoErrors(guest.errors);
   });

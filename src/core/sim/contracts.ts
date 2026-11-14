@@ -35,6 +35,8 @@ export interface Notice {
   tag?: string;
   /** Months before a notice with the same tag may repeat. Default 12. */
   cooldown?: number;
+  /** Multiplayer: the player whose command caused it (set by SimCore.notify). */
+  by?: string;
 }
 
 export interface InspectRow {
@@ -108,8 +110,17 @@ export interface PerfModel {
   ticksPerSecond: number;
 }
 
+/** What each player spent from the shared treasury this month (multiplayer, step 5.1). */
+export interface SpendingModel {
+  year: number;
+  month: number;
+  players: Array<{ id: number; name: string; spent: number }>;
+}
+
 export const CoreModels = {
   /** def key -> reason it cannot be built right now (missing keys are buildable). */
   Locks: defineModel<Record<string, string>>('core.locks'),
   Perf: defineModel<PerfModel>('core.perf'),
+  /** Only published in multiplayer cities (it names players). */
+  Spending: defineModel<SpendingModel>('core.spending'),
 };

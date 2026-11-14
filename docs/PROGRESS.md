@@ -390,3 +390,22 @@ the status column of the plan first when resuming.
   frame before the first reached the guests, so a guest dropped a frame (a lost `Step` diverged the
   city). The host now sends to guests and the history first. Resynced guests now learn the results
   of their commands that the snapshot already contains.
+- **Real Trystero, by hand (2026-11-14):** two Playwright Chromium contexts on this machine, the
+  production build, `transport: 'p2p'`: the guest joined through the public Nostr relays in 5.2 s,
+  built a road, the host stepped 240 ticks, both hashes `24c1f8ea`. Some public relays refused
+  (HTTP 521/404, rate limits), which the browser logs as console errors; Trystero used the others.
+  Two physical machines on different networks were not tested (needs the owner).
+
+## Phases 2, 3 and 5 (done; phase 4 delegated to a worktree, see below)
+
+- Full `npm run check` after the phase 2/3 commit: 23 of 24 end-to-end tests passed; the forced
+  divergence test found the divergence 69 ticks late. Cause: guests throttled their hash reports to
+  one per 500 ms, so the report for the first month start could be dropped. Fixed: a short digest
+  every month, unthrottled; the host sends its per-slice hashes with the resync and the guest logs
+  which parts differed. The test now reads the tick at which the resync snapshot was taken.
+- Phase 5 in the game: Players window (colours, roles, room options), cursors with names and tools,
+  chat (Enter), speed rules (host / anyone / vote), "Ola opened the Police Station." notices and the
+  `by` field in the ticker, per-player spending in the Budget window. `tests/e2e/multiplayer.spec.ts`
+  "co-op features in the game" drives all of it through the UI; screenshots
+  `docs/screenshots/19-multiplayer-host.png` and `20-multiplayer-guest.png`.
+- Step 3.5 measured: snapshot 0.32 MB (demo city), loads in 12 ms; numbers in the plan.

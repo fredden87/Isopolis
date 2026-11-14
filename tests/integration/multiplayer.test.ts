@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { SimClient } from '@core/client';
 import { GuestSession, HostSession, LoopbackSession, MemoryHub, type MemoryTransport } from '@core/net';
-import { CoreCommands } from '@core/sim';
+import { CoreCommands, CoreEvents, CoreModels } from '@core/sim';
 import { localConnection, type LocalConnection } from '@core/worker';
 import { SIM_SLICES } from '../../src/app/simSlices';
 
@@ -144,12 +144,13 @@ describe('multiplayer sessions (phases 2 and 3)', () => {
     const g = await guest(hub, 'Ola');
     await until('the guest to join', () => g.session.status === 'joined');
     const resynced: string[] = [];
+    const differed: string[][] = [];
+    const at: number[] = [];
     g.session.on((e) => {
-      if (e.type === 'resynced') resynced.push(e.reason);
-    });
-    const desyncs: string[][] = [];
-    h.session.on((e) => {
-      if (e.type === 'desync') desyncs.push(e.slices);
+      if (e.type !== 'resynced') return;
+      resynced.push(e.reason);
+      differed.push(e.slices);
+      at.push(e.tick);
     });
     expect((await g.client.exec(CoreCommands.DebugDesync, { funds: 5000 })).ok).toBe(true);
     expect(g.conn.sim.hash()).not.toBe(h.conn.sim.hash());
@@ -157,9 +158,9 @@ describe('multiplayer sessions (phases 2 and 3)', () => {
     await h.client.exec(CoreCommands.SetSpeed, { speed: 3 });
     await until('the resync', () => resynced.length > 0, 15000);
     expect(resynced[0]).toBe('desync');
-    expect(desyncs[0]).toContain('core');
-    // Found within one month of game time.
-    expect(h.conn.sim.clock.tick - start).toBeLessThanOrEqual(24 + 24);
+    expect(differed[0]).toContain('core');
+    // Found at the first month start after the divergence (the snapshot is taken right then).
+    expect(at[0]! - start).toBeLessThanOrEqual(24 + 4);
     await settle(h, [g]);
     expect(g.conn.sim.hash()).toBe(h.conn.sim.hash());
   }, 60000);
@@ -257,6 +258,41 @@ describe('multiplayer sessions (phases 2 and 3)', () => {
     await until('the catch-up snapshot', () => resynced.includes('behind'), 10000);
     await settle(h, [g]);
     expect(g.conn.sim.hash()).toBe(h.conn.sim.hash());
+  }, 60000);
+
+  it('co-op rules: the sequencer order wins a tile, notices name the builder, spending is per player, speed by vote', async () => {
+    const hub = new MemoryHub();
+    const h = await host(hub);
+    const g = await guest(hub, 'Ola');
+    await until('the guest to join', () => g.session.status === 'joined');
+    const notices: Array<{ text: string; by?: string }> = [];
+    g.client.events.on(CoreEvents.Notice, (n) => notices.push(n));
+    // Two players place on the same tile: one wins, the other gets the normal "occupied" result.
+    const [a, b] = await Promise.all([
+      h.client.exec(CoreCommands.PlaceStructure, { key: 'services.police', x: 20, y: 20 }),
+      g.client.exec(CoreCommands.PlaceStructure, { key: 'services.fire', x: 20, y: 20 }),
+    ]);
+    expect([a.ok, b.ok].sort()).toEqual([false, true]);
+    expect((a.ok ? b : a) as { ok: false; error: string }).toEqual({ ok: false, error: 'The site is occupied' });
+    await settle(h, [g]);
+    expect(g.conn.sim.hash()).toBe(h.conn.sim.hash());
+    const winner = a.ok ? 'Mira' : 'Ola';
+    await until('the notice', () => notices.some((n) => n.text.startsWith(`${winner} opened the`)));
+    expect(notices.find((n) => n.text.startsWith(winner))?.by).toBe(winner);
+    // Shared treasury, spending per player.
+    await g.client.exec({ name: 'transport.build', undoable: false, when: 'founded' }, { kind: 'road', tiles: road(g, 2, 21, 40) });
+    await settle(h, [g]);
+    const spending = h.client.models.get(CoreModels.Spending)!;
+    expect(spending.players.map((p) => p.name)).toEqual(['Mira', 'Ola']);
+    expect(spending.players.find((p) => p.name === 'Ola')!.spent).toBeGreaterThan(0);
+    // Speed by majority vote: the guest's vote alone is half, the host's vote makes a majority.
+    h.session.setOptions({ speed: 'vote' });
+    await until('the options', () => g.session.options.speed === 'vote');
+    const voted = await g.client.exec(CoreCommands.SetSpeed, { speed: 2 });
+    expect(voted).toEqual({ ok: false, error: 'Your vote for the speed was counted' });
+    expect(h.client.state.speed).toBe(0);
+    h.session.voteSpeed(2);
+    await until('the vote to pass', () => h.client.state.speed === 2);
   }, 60000);
 
   it('a viewer sends nothing and builders cannot use host-only commands', async () => {

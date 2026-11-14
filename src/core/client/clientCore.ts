@@ -149,7 +149,8 @@ export class ClientCore {
 
   setSpeed(speed: number): void {
     if (speed > 0) this.lastSpeed = speed;
-    void this.sim.exec(CoreCommands.SetSpeed, { speed });
+    // In multiplayer the room may not let this player change the speed: the refusal is shown.
+    void this.run(CoreCommands.SetSpeed, { speed });
   }
   togglePause(): void {
     this.setSpeed(this.sim.state.speed === 0 ? this.lastSpeed : 0);

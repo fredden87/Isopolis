@@ -98,6 +98,10 @@ export class SimCore {
   /** The last undoable command of each player (docs/MULTIPLAYER_PLAN.md step 1.8). */
   private undoRecords = new Map<number, UndoRecord>();
   private fundsBefore = 0;
+  /** Funds when the current player command started, and what each player spent this month. */
+  private spendStart = 0;
+  private spentThisMonth = new Map<number, number>();
+  private spendingMonth = -1;
   private noticeLast = new Map<string, number>();
   private locksVersionSeen = -1;
 
@@ -170,6 +174,11 @@ export class SimCore {
    * are suppressed while the tag's cooldown (default 12 months) is running.
    */
   notify(notice: Notice): boolean {
+    // Multiplayer: name the player whose command caused it (deterministic: it travels with the command).
+    if (notice.by === undefined) {
+      const by = this.actorName();
+      if (by) notice = { ...notice, by };
+    }
     if (notice.tag) {
       const last = this.noticeLast.get(notice.tag);
       const now = this.clock.monthIndex;
@@ -329,6 +338,7 @@ export class SimCore {
     this.commands.hooks = {
       guard: (def) => (def.when === 'founded' && !this.city.founded ? 'Found the city first' : null),
       before: (def, source) => {
+        if (source === 'player') this.spendStart = this.treasury.funds;
         if (source !== 'player' || !def.undoable) return;
         this.world.journal = [];
         this.structures.journal = [];
@@ -338,6 +348,7 @@ export class SimCore {
         // Lock changes made by a command reach the toolbar even while the clock is paused.
         if (this.structures.locksVersion !== this.locksVersionSeen) this.publishLocks(false);
         if (source !== 'player') return;
+        if (result.ok && this.players.size > 0) this.recordSpending(actor, this.spendStart - this.treasury.funds);
         if (def.undoable) this.closeJournal(result.ok, actor);
         else if (result.ok && def.net !== 'local' && def.name !== CoreCommands.SetSpeed.name && def.name !== CoreCommands.SetPlayer.name) {
           // Another change by the same player ends their chance to undo; other players keep theirs.
@@ -345,6 +356,20 @@ export class SimCore {
         }
       },
     };
+  }
+
+  /** Adds to a player's spending this month and publishes the read model (multiplayer only). */
+  private recordSpending(actor: number, amount: number): void {
+    const month = this.clock.monthIndex;
+    if (month !== this.spendingMonth) {
+      this.spendingMonth = month;
+      this.spentThisMonth.clear();
+    }
+    if (amount !== 0 && actor >= 0) this.spentThisMonth.set(actor, (this.spentThisMonth.get(actor) ?? 0) + amount);
+    const players = [...this.players.entries()]
+      .map(([id, name]) => ({ id, name, spent: this.spentThisMonth.get(id) ?? 0 }))
+      .sort((a, b) => a.id - b.id);
+    this.models.set(CoreModels.Spending, { year: this.clock.year, month: this.clock.month, players });
   }
 
   /** Name of the player behind the command being executed, or null (single player, simulation). */
@@ -427,6 +452,11 @@ export class SimCore {
       const s = this.structures.place(key, x, y);
       if (typeof s === 'string') return fail(s);
       this.treasury.spend(def.cost, 'build');
+      // Multiplayer: a landmark built by a friend makes the news ("Mira opened the Larkspur Metro").
+      const by = this.actorName();
+      if (by && def.category !== 'zone' && def.category !== 'utility' && def.cost >= 400) {
+        this.notify({ text: `${by} opened the ${def.name}.`, kind: 'info', tile: this.world.idx(x, y) });
+      }
       return ok({ id: s.id }, def.cost);
     });
     c.handle(CoreCommands.Undo, () => this.undo());

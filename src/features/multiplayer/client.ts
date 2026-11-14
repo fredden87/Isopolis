@@ -83,7 +83,6 @@ export function registerClient(client: ClientCore): MultiplayerControl {
         ui.toast(e.reason === 'load' ? 'The host loaded a city' : 'Resynced with the host', 'info');
         break;
       case 'desync':
-        console.warn(`Resyncing ${nameOf(e.player)} (differed at tick ${e.tick}: ${e.slices.join(', ')})`);
         break;
       case 'notice':
         ui.toast(e.text, e.kind);

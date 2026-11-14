@@ -78,9 +78,16 @@ export type NetMessage =
   /** Host → one guest: an intent was refused before sequencing (role or rule), so its promise fails. */
   | { t: 'rejected'; seq: number; error: string }
   /** Guest → host: my state hash at the start of a month. */
-  | { t: 'hash'; tick: number; hash: string; slices?: Record<string, string> }
+  | { t: 'hash'; tick: number; hash: string }
   /** Host → guest(s): replace your simulation with this snapshot, then follow frames after `frame`. */
-  | { t: 'resync'; reason: 'desync' | 'load' | 'behind'; snapshot: NetSnapshot; frame: number }
+  | {
+      t: 'resync';
+      reason: 'desync' | 'load' | 'behind';
+      snapshot: NetSnapshot;
+      frame: number;
+      /** On a desync: the host's per-slice hashes at the tick that differed, for the guest's log. */
+      check?: { tick: number; slices: Record<string, string> };
+    }
   | { t: 'roster'; roster: RosterEntry[]; options: RoomOptions }
   /** Unsequenced: where a player points and which tool they hold (step 5.5). */
   | { t: 'cursor'; player: number; tile: number; tool: string | null }

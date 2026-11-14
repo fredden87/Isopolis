@@ -11,6 +11,7 @@
  * the host, which compares them with its own and resyncs a guest that differs (step 3.2).
  */
 import { fail, type CommandResult } from '../bus/commands';
+import { Hasher } from '../sim/hash';
 import { SPEEDS } from '../tick/clock';
 import type { FollowerSnapshot, FrameMsg, SimState, ToClient } from '../worker/protocol';
 import { BUILD_ID } from './build';
@@ -27,8 +28,9 @@ export type SessionEvent =
   | { type: 'roster'; roster: RosterEntry[]; options: RoomOptions }
   | { type: 'chat'; player: number; text: string; at: number }
   | { type: 'cursor'; player: number; tile: number; tool: string | null }
-  | { type: 'resynced'; reason: string }
-  | { type: 'desync'; player: number; tick: number; slices: string[] }
+  /** `tick`: where the snapshot was taken; `slices`: what differed (a desync seen by this guest). */
+  | { type: 'resynced'; reason: string; tick: number; slices: string[] }
+  | { type: 'desync'; player: number; tick: number }
   | { type: 'notice'; text: string; kind: 'info' | 'good' | 'warn' | 'alert' };
 
 /** What the UI needs from either kind of session. */
@@ -52,18 +54,18 @@ const HISTORY_MIN = 64;
 const HASHES_KEPT = 360;
 /** A guest behind the host by more than this gets a snapshot (step 3.7). */
 const BEHIND_MS = 30000;
-/** Guests report progress and hashes at most this often. */
+/** Guests report progress this often (hashes go every month). */
 const ACK_MS = 1000;
-const HASH_REPORT_MS = 500;
+/** Own per-slice hashes a guest keeps, to log what differed when the host reports a desync. */
+const GUEST_HASHES_KEPT = 48;
 /** Chat text limit. */
 const CHAT_MAX = 240;
 
-/** Hash key of a per-slice report: equal keys mean equal states. */
-function sliceKey(slices: Record<string, string>): string {
-  return Object.keys(slices)
-    .sort()
-    .map((k) => `${k}=${slices[k]}`)
-    .join(';');
+/** A short digest of a per-slice report: equal digests mean equal states. */
+function digestOf(slices: Record<string, string>): string {
+  const h = new Hasher();
+  for (const k of Object.keys(slices).sort()) h.str(k).str(slices[k]!);
+  return h.digest();
 }
 
 function cleanName(name: unknown, fallback: string): string {
@@ -287,7 +289,7 @@ export class HostSession extends Emitter implements MultiplayerSession {
         this.guestIntent(peer, msg.intent);
         break;
       case 'hash':
-        this.checkHash(peer, msg.tick, msg.slices ?? {});
+        this.checkHash(peer, msg.tick, String(msg.hash));
         break;
       case 'ack':
         if (msg.frame > peer.ackFrame) peer.ackFrame = msg.frame;
@@ -398,22 +400,21 @@ export class HostSession extends Emitter implements MultiplayerSession {
     this.sequencer.submit({ player: entry.id, seq, name, payload: intent.payload });
   }
 
-  private checkHash(peer: Peer, tick: number, slices: Record<string, string>): void {
+  private checkHash(peer: Peer, tick: number, hash: string): void {
     const own = this.hashes.get(tick);
     if (!own || peer.resyncing) return;
-    if (sliceKey(own) === sliceKey(slices)) return;
-    const differ = Object.keys(own).filter((k) => own[k] !== slices[k]);
+    if (digestOf(own) === hash) return;
     const entry = this.roster.find((r) => r.id === peer.player);
-    console.warn(`Desync with ${entry?.name ?? peer.player} at tick ${tick}: ${differ.join(', ')}`);
-    this.emit({ type: 'desync', player: peer.player, tick, slices: differ });
-    void this.resync(peer, 'desync');
+    console.warn(`Desync with ${entry?.name ?? peer.player} at tick ${tick}: resyncing (the guest logs which parts differed)`);
+    this.emit({ type: 'desync', player: peer.player, tick });
+    void this.resync(peer, 'desync', { tick, slices: own });
   }
 
-  private async resync(peer: Peer, reason: 'desync' | 'load' | 'behind'): Promise<void> {
+  private async resync(peer: Peer, reason: 'desync' | 'load' | 'behind', check?: { tick: number; slices: Record<string, string> }): Promise<void> {
     peer.resyncing = true;
     const snapshot = await this.takeSnapshot();
     if (this.peers.get(peer.id) !== peer) return;
-    this.transport.send(peer.id, { t: 'resync', reason, snapshot: this.toNet(snapshot), frame: snapshot.extra.frame });
+    this.transport.send(peer.id, { t: 'resync', reason, snapshot: this.toNet(snapshot), frame: snapshot.extra.frame, ...(check ? { check } : {}) });
     for (const f of this.framesAfter(snapshot.extra.frame)) this.transport.send(peer.id, { t: 'frame', frame: f });
     peer.ackFrame = snapshot.extra.frame;
     peer.ackAt = this.now();
@@ -548,8 +549,7 @@ export class GuestSession extends Emitter implements MultiplayerSession {
   private host: PeerId | null = null;
   private lastFrame = 0;
   private stopTimer: (() => void) | null = null;
-  private lastHashSent = -Infinity;
-  private latestHash: { tick: number; slices: Record<string, string> } | null = null;
+  private ownHashes = new Map<number, Record<string, string>>();
   private readonly now: () => number;
   private helloSent = new Set<PeerId>();
   /** Replicated commands sent before the welcome wait here. */
@@ -624,19 +624,12 @@ export class GuestSession extends Emitter implements MultiplayerSession {
     // Nothing to do: results come from this player's own simulation.
   }
 
+  /** Every month start: a short digest to the host (a divergence is found within a month). */
   onWorker(msg: ToClient): void {
     if (msg.t !== 'hashAt') return;
-    this.latestHash = { tick: msg.tick, slices: msg.slices };
-    this.sendHash(false);
-  }
-
-  private sendHash(force: boolean): void {
-    if (!this.latestHash || !this.host || this.status !== 'joined') return;
-    const now = this.now();
-    if (!force && now - this.lastHashSent < HASH_REPORT_MS) return;
-    this.lastHashSent = now;
-    this.transport.send(this.host, { t: 'hash', tick: this.latestHash.tick, hash: sliceKey(this.latestHash.slices), slices: this.latestHash.slices });
-    this.latestHash = null;
+    this.ownHashes.set(msg.tick, msg.slices);
+    if (this.ownHashes.size > GUEST_HASHES_KEPT) this.ownHashes.delete(this.ownHashes.keys().next().value!);
+    if (this.host && this.status === 'joined') this.transport.send(this.host, { t: 'hash', tick: msg.tick, hash: digestOf(msg.slices) });
   }
 
   private heartbeat(): void {
@@ -645,7 +638,6 @@ export class GuestSession extends Emitter implements MultiplayerSession {
     const state = this.client.state();
     this.transport.send(this.host, { t: 'ack', frame: state.frame, tick: state.tick });
     this.transport.send(this.host, { t: 'ping', at: this.now() });
-    this.sendHash(true);
   }
 
   private receive(from: PeerId, msg: NetMessage): void {
@@ -669,11 +661,20 @@ export class GuestSession extends Emitter implements MultiplayerSession {
         this.lastFrame = msg.frame.seq;
         this.client?.post(msg.frame);
         break;
-      case 'resync':
+      case 'resync': {
+        // Log which parts of the city differed (step 3.2), before the snapshot replaces them.
+        let slices: string[] = [];
+        if (msg.check) {
+          const own = this.ownHashes.get(msg.check.tick);
+          const theirs = msg.check.slices;
+          if (own) slices = [...new Set([...Object.keys(own), ...Object.keys(theirs)])].filter((k) => own[k] !== theirs[k]).sort();
+          console.warn(`Out of step with the host at tick ${msg.check.tick}${slices.length ? `: ${slices.join(', ')}` : ''}; resynced`);
+        }
         this.client?.post({ t: 'loadSnapshot', snapshot: msg.snapshot as FollowerSnapshot, reason: 'resync' });
         this.lastFrame = msg.frame;
-        this.emit({ type: 'resynced', reason: msg.reason });
+        this.emit({ type: 'resynced', reason: msg.reason, tick: msg.snapshot.tick, slices });
         break;
+      }
       case 'rejected':
         this.client?.resolve(msg.seq, fail(msg.error));
         break;

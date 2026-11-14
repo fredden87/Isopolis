@@ -115,15 +115,15 @@ The first playable version with friends. No server of our own.
 
 | # | Step | Files | Status |
 |---|---|---|---|
-| 2.1 | Add a `Transport` interface (`send(to \| 'all', msg)`, `onMessage`, `onPeerJoin/Leave`) with a loopback implementation and a Trystero implementation. Use reliable, ordered data channels. | `core/net/transport.ts`, `core/net/trysteroTransport.ts`, `package.json` | todo |
-| 2.2 | Add a `HostSession`: the sequencer, the roster (player id, name, colour) and a transport. Its own client is just another follower over loopback. | `core/net/session.ts` | todo |
-| 2.3 | Add a `GuestSession`: it sends `hello { name, protocolVersion, buildHash }`, receives `welcome { playerId, roster, snapshot, frameTick }`, loads the snapshot (`CoreCommands.Load` path, applied as a `loadSnapshot` worker message), and then applies frames buffered after `frameTick`. | `core/net/session.ts` | todo |
-| 2.4 | Invite links: `/?join=<roomId>#<password>`. The password stays in the URL fragment so it is never sent to a server. Use Trystero's room password, which encrypts the connection offers. Add a "Copy invite link" button. | `features/multiplayer/` | todo |
-| 2.5 | Set `inputDelay` from measured round-trip time (ping in the `welcome` handshake): `ceil(rtt / tickMs) + 1` ticks, capped. At Stroll (3 ticks/s) that is one tick. At Warp, the sequencer sends `upTo` in chunks of about 200 ms, so guests run at most 200 ms behind. | `core/net/sequencer.ts` | todo |
-| 2.6 | Guard against version mismatch. If the build hash or protocol version differs, the guest gets a clear "Your friend is on a different version, reload" message, not a desync. | `core/net/session.ts` | todo |
-| 2.7 | Add a TURN fallback setting. Trystero accepts ICE servers. Ship with STUN only and document how to add a TURN server, such as a self-hosted coturn (the owner wants no Cloudflare services), through `VITE_TURN_*` environment variables. | `core/net/trysteroTransport.ts`, `docs/` | todo |
-| 2.8 | Add the minimal UI: Host / Join in the main menu, a player list with colours, and a connection status badge. | `features/multiplayer/client.ts` | todo |
-| 2.9 | Add a two-browser e2e test. Two Playwright pages share a room through a local Trystero strategy, or a loopback transport across a `BroadcastChannel` for CI. Each page builds roads. Hashes must match after 24 months. | `tests/e2e/multiplayer.spec.ts` | todo |
+| 2.1 | Add a `Transport` interface (`send(to \| 'all', msg)`, `onMessage`, `onPeerJoin/Leave`) with a loopback implementation and a Trystero implementation. Use reliable, ordered data channels. | `core/net/transport.ts`, `core/net/trysteroTransport.ts`, `package.json` | done (`core/net/transport.ts`, `trysteroTransport.ts`; Trystero 0.26.0 pinned; a second ordered channel for cursors) |
+| 2.2 | Add a `HostSession`: the sequencer, the roster (player id, name, colour) and a transport. Its own client is just another follower over loopback. | `core/net/session.ts` | done (takes over the single-player sequencer, so hosting continues the city being played) |
+| 2.3 | Add a `GuestSession`: it sends `hello { name, protocolVersion, buildHash }`, receives `welcome { playerId, roster, snapshot, frameTick }`, loads the snapshot (`CoreCommands.Load` path, applied as a `loadSnapshot` worker message), and then applies frames buffered after `frameTick`. | `core/net/session.ts` | done |
+| 2.4 | Invite links: `/?join=<roomId>#<password>`. The password stays in the URL fragment so it is never sent to a server. Use Trystero's room password, which encrypts the connection offers. Add a "Copy invite link" button. | `features/multiplayer/` | done (`features/multiplayer/connect.ts`, invite dialog with Copy button) |
+| 2.5 | Set `inputDelay` from measured round-trip time (ping in the `welcome` handshake): `ceil(rtt / tickMs) + 1` ticks, capped. At Stroll (3 ticks/s) that is one tick. At Warp, the sequencer sends `upTo` in chunks of about 200 ms, so guests run at most 200 ms behind. | `core/net/sequencer.ts` | done (`inputDelayFor` in `core/net/rules.ts`; Warp lead about 0.1 s, see DECISIONS) |
+| 2.6 | Guard against version mismatch. If the build hash or protocol version differs, the guest gets a clear "Your friend is on a different version, reload" message, not a desync. | `core/net/session.ts` | done (build id = hash of the sources, `vite.config.ts`) |
+| 2.7 | Add a TURN fallback setting. Trystero accepts ICE servers. Ship with STUN only and document how to add a TURN server, such as a self-hosted coturn (the owner wants no Cloudflare services), through `VITE_TURN_*` environment variables. | `core/net/trysteroTransport.ts`, `docs/` | done (STUN only; `VITE_TURN_URLS/USERNAME/CREDENTIAL`; docs/SELF_HOSTING.md). A real TURN server needs the owner: see "Left for the owner" |
+| 2.8 | Add the minimal UI: Host / Join in the main menu, a player list with colours, and a connection status badge. | `features/multiplayer/client.ts` | done (Multiplayer menu, Players window, badge in the status bar) |
+| 2.9 | Add a two-browser e2e test. Two Playwright pages share a room through a local Trystero strategy, or a loopback transport across a `BroadcastChannel` for CI. Each page builds roads. Hashes must match after 24 months. | `tests/e2e/multiplayer.spec.ts` | verified (`tests/e2e/multiplayer.spec.ts`, BroadcastChannel) |
 
 **Acceptance:** two friends on different networks open a link and build together. Both see each
 other's buildings within about 200 ms, and the hashes match.
@@ -137,13 +137,24 @@ swappable and phase 4 covers this. Strict NAT needs TURN.
 
 | # | Step | Files | Status |
 |---|---|---|---|
-| 3.1 | Add hash checks. At each month start, a follower posts `hashAt { tick, hash }` to its session, and guests forward it to the host. The host compares against its own hash for that tick (keep the last 12). | `core/worker/host.ts`, `core/net/session.ts` | todo |
-| 3.2 | Automatic resync. On a mismatch the host sends a fresh snapshot and the guest reloads it in place, keeping camera and tool. Show a small "Resynced" toast. Log the failing per-slice hashes (from 0.6) to the console to help debugging. | `core/net/session.ts`, `features/multiplayer/` | todo |
-| 3.3 | Late join while the game is running. The host takes a snapshot at a frame boundary, keeps sending frames, and the joiner buffers them until the snapshot is loaded. The host never pauses for a join. | `core/net/session.ts` | todo |
-| 3.4 | Reconnect. A guest who drops rejoins with the same `playerId`, kept in `sessionStorage` and keyed by room, so their colour and undo slot survive. | `core/net/session.ts` | todo |
-| 3.5 | Measure snapshot size and time. Measure `save()` → RLE JSON size and load time for the 256×256 demo city. If it is over about 2 MB or slower than 1 s, compress with `CompressionStream('gzip')` and split it into data-channel-sized chunks (16 KB). | `core/net/codec.ts`, `docs/` | todo |
-| 3.6 | Shared saves. Only the host saves, to their own IndexedDB slots. Guests can "Save a copy" with a local `Save` command, which then becomes a single-player save. The host can load a slot into the running session, which resyncs every guest. | `features/multiplayer/`, persistence UI | todo |
-| 3.7 | Handle a slow guest. If a guest has not confirmed frames for 10 s, the host keeps going and the guest catches up. A guest more than 30 s behind gets a snapshot. The host never waits for the slowest player. | `core/net/sequencer.ts` | todo |
+| 3.1 | Add hash checks. At each month start, a follower posts `hashAt { tick, hash }` to its session, and guests forward it to the host. The host compares against its own hash for that tick (keep the last 12). | `core/worker/host.ts`, `core/net/session.ts` | done |
+| 3.2 | Automatic resync. On a mismatch the host sends a fresh snapshot and the guest reloads it in place, keeping camera and tool. Show a small "Resynced" toast. Log the failing per-slice hashes (from 0.6) to the console to help debugging. | `core/net/session.ts`, `features/multiplayer/` | verified (forced divergence with `core.debugDesync` is found at the next month start; slices that differ are logged) |
+| 3.3 | Late join while the game is running. The host takes a snapshot at a frame boundary, keeps sending frames, and the joiner buffers them until the snapshot is loaded. The host never pauses for a join. | `core/net/session.ts` | verified (Node and two-page tests; the host keeps running) |
+| 3.4 | Reconnect. A guest who drops rejoins with the same `playerId`, kept in `sessionStorage` and keyed by room, so their colour and undo slot survive. | `core/net/session.ts` | verified (localStorage per room instead of sessionStorage, see DECISIONS; rejoin under 5 s in the e2e test) |
+| 3.5 | Measure snapshot size and time. Measure `save()` → RLE JSON size and load time for the 256×256 demo city. If it is over about 2 MB or slower than 1 s, compress with `CompressionStream('gzip')` and split it into data-channel-sized chunks (16 KB). | `core/net/codec.ts`, `docs/` | verified (measured below; no compression or chunking needed: Trystero splits large messages itself) |
+| 3.6 | Shared saves. Only the host saves, to their own IndexedDB slots. Guests can "Save a copy" with a local `Save` command, which then becomes a single-player save. The host can load a slot into the running session, which resyncs every guest. | `features/multiplayer/`, persistence UI | verified (host save and load into the live session; guests keep a copy with File ▸ Save) |
+| 3.7 | Handle a slow guest. If a guest has not confirmed frames for 10 s, the host keeps going and the guest catches up. A guest more than 30 s behind gets a snapshot. The host never waits for the slowest player. | `core/net/sequencer.ts` | done (`tests/integration/multiplayer.test.ts`: a guest that stops reading frames gets a snapshot after 30 s; the host never waits) |
+
+**Measured (step 3.5, 2026-11-14, `npx vite-node scripts/measure-snapshot.ts`, Node 24 on the build
+machine).** A join or resync sends the save plus the follower state as one message:
+
+| City | Residents | Snapshot JSON | gzip | Take snapshot | Encode | Decode | Load on the guest |
+|---|---|---|---|---|---|---|---|
+| Demo city (128×128) | 40,308 | 0.32 MB | 0.06 MB | 2 ms | 15 ms | 13 ms | 12 ms |
+| 256×256 after 25 years of the scripted mayor | 31,024 | 0.28 MB | 0.06 MB | 2 ms | 6 ms | 9 ms | 26 ms |
+
+Both are far below the 2 MB / 1 s thresholds, so snapshots are sent as plain JSON (typed arrays
+run-length encoded as in save files). The round trip gives the same state hash.
 
 **Acceptance:** killing a guest's tab and reopening the link restores them in under 5 s. Forcing a
 fake divergence (a test-only command that alters a guest's funds) is detected within one month and
@@ -179,14 +190,14 @@ These choices are engineering judgment, not sourced findings (see the research c
 
 | # | Step | Decision | Status |
 |---|---|---|---|
-| 5.1 | Budget | **One shared treasury.** Every player spends from the city funds. Show who spent what in the budget window's transactions list (uses `actor`). | todo |
-| 5.2 | Edit conflicts | **The sequencer's order wins.** Two players placing on the same tile: the second command fails with the existing "tile occupied" result. No locking, no merging. | todo |
-| 5.3 | Speed and pause | **The host decides by default.** Room option: "anyone can change speed" or "majority vote". Sim-triggered pauses (budget recall, disasters) apply to everyone, as they do today. | todo |
-| 5.4 | Permissions | Roles **host / builder / viewer**. Viewers send no intents. Host-only commands: `NewGame`, `Load`, speed (unless opened up), bonds and ordinances (room option). The sequencer enforces roles. | todo |
-| 5.5 | Presence | Other players' cursors and the tool they hold, sent as unsequenced, unreliable messages at 10 Hz, outside the simulation. Draw a coloured tile marker with the player's name. | todo |
-| 5.6 | Chat | Simple text chat in the side panel, outside the simulation and not saved. | todo |
-| 5.7 | Attribution | Notices and the newspaper can name the actor ("Mira opened the Larkspur Metro"). This uses `actor`, so it stays deterministic. | todo |
-| 5.8 | Disasters | Room option: the host chooses whether guests may start disasters by hand. Emergency crew dispatch is a normal replicated command. | todo |
+| 5.1 | Budget | **One shared treasury.** Every player spends from the city funds. Show who spent what in the budget window's transactions list (uses `actor`). | done (one treasury; `CoreModels.Spending` in the Budget window) |
+| 5.2 | Edit conflicts | **The sequencer's order wins.** Two players placing on the same tile: the second command fails with the existing "tile occupied" result. No locking, no merging. | verified (two players on one tile: the second gets "The site is occupied") |
+| 5.3 | Speed and pause | **The host decides by default.** Room option: "anyone can change speed" or "majority vote". Sim-triggered pauses (budget recall, disasters) apply to everyone, as they do today. | done (room option host / anyone / vote; sim pauses apply to everyone) |
+| 5.4 | Permissions | Roles **host / builder / viewer**. Viewers send no intents. Host-only commands: `NewGame`, `Load`, speed (unless opened up), bonds and ordinances (room option). The sequencer enforces roles. | done (`core/net/rules.ts`, enforced by the host before sequencing) |
+| 5.5 | Presence | Other players' cursors and the tool they hold, sent as unsequenced, unreliable messages at 10 Hz, outside the simulation. Draw a coloured tile marker with the player's name. | done (`features/multiplayer/ui/cursors.ts`) |
+| 5.6 | Chat | Simple text chat in the side panel, outside the simulation and not saved. | done |
+| 5.7 | Attribution | Notices and the newspaper can name the actor ("Mira opened the Larkspur Metro"). This uses `actor`, so it stays deterministic. | done (`by` on notices; "Mira opened the …" for buildings of ¤400 or more) |
+| 5.8 | Disasters | Room option: the host chooses whether guests may start disasters by hand. Emergency crew dispatch is a normal replicated command. | done (room option; dispatch is a normal replicated command) |
 
 ---
 
@@ -205,8 +216,8 @@ These choices are engineering judgment, not sourced findings (see the research c
 
 ## Open questions
 
-1. Snapshot size and load time for a large city (measured in 3.5). This decides whether compression
-   and chunking are needed.
+1. Snapshot size and load time for a large city: answered in 3.5 (0.3 MB, under 30 ms to load; no
+   compression or chunking needed).
 2. What share of friend groups need TURN. Gather data with a connection-type badge during phase 2.
 3. Host migration in pure peer-to-peer (promote the guest with the newest snapshot) versus going
    straight to the phase 4 relay. Phase 4 is the simpler of the two.
