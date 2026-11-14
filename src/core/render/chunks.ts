@@ -74,6 +74,8 @@ export class ChunkManager {
     private readonly world: ClientWorld,
     private readonly defaultMaterial: Material,
     private readonly shadows: () => boolean,
+    /** Level of detail crafted assets are appended at (see lod.ts). */
+    private readonly lod: () => 0 | 1 = () => 0,
   ) {
     this.surface.name = 'chunks.surface';
     this.underground.name = 'chunks.underground';
@@ -228,7 +230,7 @@ export class ChunkManager {
     const n = this.n;
     const cx = chunk % n;
     const cy = (chunk / n) | 0;
-    const ctx = makeContext(world, cx, cy);
+    const ctx = makeContext(world, cx, cy, this.lod());
     this.dispose(l.meshes[chunk]);
     l.meshes[chunk] = null;
     const geometry = l.def.build(ctx);
@@ -260,7 +262,7 @@ export class ChunkManager {
  */
 export const CHUNK_GEO: Readonly<GeoBuilderOptions> = { ground: null, bake: 'local', autoSurface: false, autoRim: false };
 
-export function makeContext(world: ClientWorld, cx: number, cy: number): ChunkContext {
+export function makeContext(world: ClientWorld, cx: number, cy: number, lod: 0 | 1 = 0): ChunkContext {
   const size = world.size;
   const x0 = cx * CHUNK;
   const y0 = cy * CHUNK;
@@ -273,7 +275,7 @@ export function makeContext(world: ClientWorld, cx: number, cy: number): ChunkCo
     y0,
     x1: Math.min(size, x0 + CHUNK),
     y1: Math.min(size, y0 + CHUNK),
-    geo: (opts) => new GeoBuilder(opts ? { ...CHUNK_GEO, ...opts } : CHUNK_GEO),
+    geo: (opts) => new GeoBuilder({ ...CHUNK_GEO, lod, ...opts }),
     cornerY,
     tileY: (x, y) => (cornerY(x, y) + cornerY(x + 1, y) + cornerY(x, y + 1) + cornerY(x + 1, y + 1)) / 4,
     tileQuad: (g, x, y, color, lift = 0.01, inset = 0, glow = 0) => {

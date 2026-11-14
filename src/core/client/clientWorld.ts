@@ -42,6 +42,16 @@ export class ClientWorld extends Grid {
     this.resetListeners.push(fn);
   }
 
+  /**
+   * Adds client-only structures and tells the views about them. Used by the gallery scene, which
+   * shows every model without a simulation behind it; never called while playing.
+   */
+  showStructures(list: Structure[]): void {
+    for (const s of list) this.structures.set(s.id, s);
+    const patch: StructurePatch = { add: list, chg: [], del: [] };
+    for (const fn of this.structureListeners) fn(patch);
+  }
+
   structureAt(i: number): Structure | undefined {
     const id = this.structure.data[i] ?? 0;
     return id ? this.structures.get(id) : undefined;

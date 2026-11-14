@@ -1,11 +1,12 @@
 import type { ClientCore, ClientWorld } from '@core/client';
 import { S_BURNING, S_CONSTRUCTING, S_DISABLED, S_NO_POWER, SURFACE_STRUCTURE, WATER_SALT, type Structure } from '@core/grid';
-import { GeoBuilder, type Emitter } from '@core/render';
+import { GeoBuilder, anchorPoints, assetUrls, type Emitter } from '@core/render';
 import type { Tool } from '@core/ui';
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { PIPE_COST, WATER_STRUCTURES } from './config';
 import { WATER_DEFS, WATER_LAYERS, WaterCommands } from './contracts';
 import { buildScraper, modelRotation, WATER_MODELS } from './render/models';
+import { isStartupModel } from './render/packs';
 import { registerPipeLayer } from './render/pipes';
 import { rotateOffset } from './render/shapes';
 
@@ -32,14 +33,28 @@ function touchesSalt(world: ClientWorld, x: number, y: number, w: number, h: num
   return false;
 }
 
+/** Built models of this slice (tools/blender/assets/water), by file. */
+const MODEL_FILES = import.meta.glob('./render/models/*.glb', { query: '?gz', import: 'default', eager: true });
+
+/** Name of the crafted model of a water structure: `water/<name>`. */
+function waterAsset(key: string): string {
+  return `water/${key.slice('water.'.length)}`;
+}
+
 /** Scraper bridges turning on treatment plants and a mist over working desalination plants. */
 function registerEffects(client: ClientCore): void {
   const { render, world } = client;
-  const pool = render.pools.get('water.scraper', () => {
-    const g = new GeoBuilder();
-    buildScraper(g);
-    return g.build();
-  }, { castShadow: false });
+  const pool = render.pools.get(
+    'water.scraper',
+    (lod) => {
+      const g = new GeoBuilder({ lod });
+      const asset = render.assets.get('water/treatment');
+      if (asset?.nodes['scraper']) g.asset(asset, { node: 'scraper' });
+      else buildScraper(g);
+      return g.build();
+    },
+    { castShadow: false, hero: true },
+  );
   interface Live {
     handles: Array<{ handle: number; pos: Vector3; speed: number }>;
     emitters: Emitter[];
@@ -64,24 +79,37 @@ function registerEffects(client: ClientCore): void {
     const cx = s.x + s.w / 2;
     const cz = s.y + s.h / 2;
     const l: Live = { handles: [], emitters: [] };
+    const asset = render.assets.get(waterAsset(s.key));
     if (s.key === WATER_DEFS.treatment) {
-      for (const [ox, oz, speed] of [
-        [-0.42, -0.42, 0.5],
-        [0.45, -0.42, -0.42],
-      ] as const) {
+      // The clarifier centres: the crafted model's `scraper` anchors, else the procedural ones.
+      const centres = anchorPoints(asset, 'scraper');
+      const spots: ReadonlyArray<readonly [number, number, number]> =
+        centres.length > 0
+          ? centres.map(([x, , z], k) => [x, z, k % 2 === 0 ? 0.5 : -0.42] as const)
+          : [
+              [-0.42, -0.42, 0.5],
+              [0.45, -0.42, -0.42],
+            ];
+      for (const [ox, oz, speed] of spots) {
         const pos = new Vector3(cx + ox, base, cz + oz);
         m.compose(pos, q.setFromAxisAngle(up, 0), one);
         l.handles.push({ handle: pool.add(m), pos, speed });
       }
     } else if (works(s)) {
-      const [ox, oz] = rotateOffset(1.0, 0.35, modelRotation(world, s));
-      l.emitters.push(render.particles.addEmitter({ x: cx + ox, y: base + 0.62, z: cz + oz, kind: 'steam', rate: 2, radius: 0.2 }));
+      const [ax, ay, az] = anchorPoints(asset, 'steam')[0] ?? [1.0, 0.62, 0.35];
+      const [ox, oz] = rotateOffset(ax, az, modelRotation(world, s));
+      l.emitters.push(render.particles.addEmitter({ x: cx + ox, y: base + ay, z: cz + oz, kind: 'steam', rate: 2, radius: 0.2 }));
     }
     live.set(s.id, l);
   };
-  world.onReset(() => {
+  const rebuild = (): void => {
     for (const id of [...live.keys()]) drop(id);
     for (const s of world.structures.values()) attach(s);
+  };
+  world.onReset(rebuild);
+  // Crafted models bring their own anchors: place the effects again when the models change.
+  render.assets.onChange((change) => {
+    if (change.pools.some((p) => 'water.'.startsWith(p))) rebuild();
   });
   world.onStructures((patch) => {
     for (const id of patch.del) drop(id);
@@ -109,11 +137,19 @@ export function registerClient(client: ClientCore): void {
   world.addLayer({ id: WATER_LAYERS.watered, type: 'u8', sync: true });
   world.defs.define(WATER_STRUCTURES);
 
+  // Models: crafted (`water/<name>`) with the procedural structure as the fallback.
+  render.assets.register({ id: 'water.start', urls: assetUrls('water', MODEL_FILES, isStartupModel), startup: true, pools: ['water.'] });
+  render.assets.register({ id: 'water.late', urls: assetUrls('water', MODEL_FILES, (f) => !isStartupModel(f)), pools: ['water.'] });
   render.structures.register('water.', (s, _def, w) => {
     const build = WATER_MODELS[s.key];
     if (!build) return null;
     const on = works(s);
-    return { key: `${s.key}:${on ? 'on' : 'off'}`, rotation: modelRotation(w, s), build: (g) => build(g, on) };
+    return {
+      key: `${s.key}:${on ? 'on' : 'off'}`,
+      rotation: modelRotation(w, s),
+      hero: true,
+      build: (g) => g.assetOr(render.assets.get(waterAsset(s.key)), { on, lit: 0.8, seed: 5 }, () => build(g, on)),
+    };
   });
   registerPipeLayer(client);
   registerEffects(client);

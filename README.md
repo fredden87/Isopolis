@@ -33,9 +33,10 @@ standing through fires, floods and a visiting giant tortoise.
 
 - 🏙️ **A full city simulation.** RCI demand, land value, pollution, crime, traffic, power and water
   networks, ageing population, eight industries, budgets, bonds and ordinances.
-- 🎨 **Every asset is generated in code.** Buildings, terrain, water, vehicles and effects are
-  procedural low-poly Three.js geometry, and all sound is synthesised with WebAudio. The game ships no
-  image or audio files.
+- 🎨 **A hand-built miniature, made by scripts.** Buildings, trees, vehicles and street furniture are
+  low-poly models that Python scripts build in Blender: 291 models in 1.78 MB, flat colours from one
+  palette, shading baked in. Terrain, water, roads and effects are generated in the browser, and all
+  sound is synthesised with WebAudio. The older procedural models are one menu click away.
 - ⚙️ **Deterministic simulation in a Web Worker.** It uses fixed ticks and a single seeded RNG, so the
   same seed and command log always give the same state hash. Average tick time is about 1 ms.
 - 🌗 **Day and night, four rotations, twelve overlays and an underground view.** Lights come on at
@@ -58,6 +59,8 @@ To skip setup:
 |---|---|
 | `/?demo` | the finished demo city right away |
 | `/?autostart&size=64&seed=7&flat` | a new 64×64 flat map with no New City dialog |
+| `/?demo&models=classic` | the demo city with the procedural models instead of the crafted ones |
+| `/?gallery` | every model on one map, grouped by family |
 
 `src/app/main.ts` lists every URL parameter.
 
@@ -70,7 +73,7 @@ To skip setup:
   </tr>
   <tr>
     <td align="center"><b>Night</b>: lit windows, street lights, glowing industry</td>
-    <td align="center"><b>Downtown</b>: procedural towers, shops, parks and services</td>
+    <td align="center"><b>Downtown</b>: towers, shops, parks and services, each a model of its own</td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/01-new-city-dialog.png" alt="New City dialog"></td>
@@ -120,6 +123,38 @@ To skip setup:
 | A first town: road, power and zones | The same town a few years later |
 
 The end-to-end tests regenerate `docs/screenshots/` on every run.
+
+</details>
+
+<details>
+<summary><b>Crafted models: before and after</b></summary>
+<br>
+
+The box buildings, trees, vehicles and street furniture were replaced by models built in Blender from
+Python scripts (`docs/BLENDER_ASSETS_PLAN.md`): 180 zone buildings in three eras with dressed lots, 45
+landmarks, and the world between them. The same views with the procedural models (before) and the
+crafted ones (after), on the `high` preset unless noted:
+
+| Before | After |
+|---|---|
+| ![Downtown by day, procedural models](docs/screenshots/assets/before-downtown-day.jpg) | ![Downtown by day, crafted models](docs/screenshots/assets/after-downtown-day.jpg) |
+| ![Downtown at night, procedural models](docs/screenshots/assets/before-downtown-night.jpg) | ![Downtown at night, crafted models](docs/screenshots/assets/after-downtown-night.jpg) |
+| ![Industry by day, procedural models](docs/screenshots/assets/before-industry-day.jpg) | ![Industry by day, crafted models](docs/screenshots/assets/after-industry-day.jpg) |
+| ![Industry at night, procedural models](docs/screenshots/assets/before-industry-night.jpg) | ![Industry at night, crafted models](docs/screenshots/assets/after-industry-night.jpg) |
+| ![Coast by day, procedural models](docs/screenshots/assets/before-coast-day.jpg) | ![Coast by day, crafted models](docs/screenshots/assets/after-coast-day.jpg) |
+| ![Coast at night, procedural models](docs/screenshots/assets/before-coast-night.jpg) | ![Coast at night, crafted models](docs/screenshots/assets/after-coast-night.jpg) |
+| ![Downtown on the medium preset, procedural models](docs/screenshots/assets/before-downtown-day-medium.jpg) | ![Downtown on the medium preset, crafted models](docs/screenshots/assets/after-downtown-day-medium.jpg) |
+
+Every model family has a contact sheet in `docs/screenshots/assets/` (four views by day, four at
+night). Two of them:
+
+| Landmarks: power plants | Homes of the brick era |
+|---|---|
+| ![Contact sheet of the power plants](docs/screenshots/assets/sheet-power.jpg) | ![Contact sheet of brick-era homes](docs/screenshots/assets/sheet-zoning-r-era0-low.jpg) |
+
+The crafted set draws fewer triangles than the procedural one on the `low` and `medium` presets and at
+the far zoom on `high`, and the same number of draw calls everywhere; the measured table is in the plan.
+Options → *Models: Classic* switches back while playing.
 
 </details>
 
@@ -230,6 +265,7 @@ flowchart TB
 - A slice imports only `core/` and other slices' `contracts.ts`, never their internals.
 - Simulation code never touches Three.js or the DOM.
 - `src/` contains no placeholders (`TODO`, `FIXME`, stubs).
+- Every built model matches its generator, its triangle budget and the download budget.
 
 **The simulation is deterministic.** It runs 24 fixed ticks per month with one seeded RNG. State
 lives only in tile layers, structures and each slice's serializer, so the same seed and command log
@@ -250,7 +286,9 @@ always produce the same hash.
 | `npm run dev` | Development server with HMR |
 | `npm run build` / `npm run preview` | Production build / serve it on port 4173 |
 | `npm run typecheck` | TypeScript (strict, `noUncheckedIndexedAccess`) |
-| `npm run lint` | ESLint, the architecture rules and the placeholder check |
+| `npm run lint` | ESLint, the architecture rules, the placeholder check and `assets:check` |
+| `npm run assets:check` | Validates every built model: contract, triangle budgets, download budget, stale files |
+| `npm run assets:build` | Rebuilds the models with Blender 4.3 (`-- --only <prefix>`, `--sheets`, `--portraits`); only needed after changing a generator |
 | `npm test` | Unit and integration tests (Vitest) |
 | `npm run soak` | Headless 55-year city, plus a 256×256 run |
 | `npm run test:e2e` | Playwright tests against a fresh production build; writes `docs/screenshots/` |
@@ -277,6 +315,7 @@ Measured by the soak test, headless:
 | [`GAMEPLAY_NOTES.md`](GAMEPLAY_NOTES.md) | Formulas and constants as built, and how the balance was tuned |
 | [`KNOWN_DIFFERENCES.md`](KNOWN_DIFFERENCES.md) | Deliberate deviations and simplifications |
 | [`docs/PLAN.md`](docs/PLAN.md) · [`docs/PROGRESS.md`](docs/PROGRESS.md) · [`docs/DECISIONS.md`](docs/DECISIONS.md) | Build plan, progress log and design decisions |
+| [`docs/BLENDER_ASSETS_PLAN.md`](docs/BLENDER_ASSETS_PLAN.md) | The crafted models: pipeline, asset contract, budgets with measured numbers, how to profile on real hardware |
 
 ---
 

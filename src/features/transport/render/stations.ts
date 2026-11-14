@@ -1,12 +1,16 @@
 /** Hand-made procedural models of the transport stations (SPEC 8.3). */
 import type { ClientCore, ClientWorld } from '@core/client';
 import { S_CONSTRUCTING, type Structure } from '@core/grid';
-import { GLOW, MATERIAL, SIGNAL, TRANSPORT, VEHICLES, shade, type GeoBuilder } from '@core/render';
+import { GLOW, MATERIAL, SIGNAL, TRANSPORT, VEHICLES, assetUrls, buildSite, shade, type GeoBuilder } from '@core/render';
 import { TRANSPORT_DEFS } from '../contracts';
 import { isRailSurface } from '../rules';
+import { isStartupModel } from './packs';
+
+/** Built models of this slice (tools/blender/assets/transport), by file. */
+const MODEL_FILES = import.meta.glob('./models/*.glb', { query: '?gz', import: 'default', eager: true });
 
 /** Quarter turns that make a model's +Z side face the first neighbouring tile passing `test`. */
-function facing(world: ClientWorld, s: Structure, test: (surface: number) => boolean): number {
+export function facing(world: ClientWorld, s: Structure, test: (surface: number) => boolean): number {
   // Model +Z (south) maps to: rotation 0 south, 1 east, 2 north, 3 west.
   const order: Array<[number, number]> = [
     [2, 0],
@@ -100,17 +104,25 @@ function construction(g: GeoBuilder, w: number, h: number): void {
 
 export function registerStationViews(client: ClientCore): void {
   const isRoad = (s: number): boolean => s === 10 || s === 13 || s === 14;
+  const { render } = client;
+  // Crafted stations (`transport/<name>`); the procedural models are the fallback. Vehicles and
+  // street furniture of this slice register their own packs.
+  const stations = (f: string): boolean => ['busDepot', 'railStation', 'subwayStation', 'junction'].includes(f);
+  render.assets.register({ id: 'transport.stations', urls: assetUrls('transport', MODEL_FILES, stations), startup: stations('busDepot') && isStartupModel('busDepot'), pools: ['transport.'] });
+  const crafted = (name: string, fallback: (g: GeoBuilder) => void) => (g: GeoBuilder): void => {
+    g.assetOr(render.assets.get(`transport/${name}`), { lit: 0.65, seed: 23 }, () => fallback(g));
+  };
   client.render.structures.register('transport.', (s, def, world) => {
-    if (s.state & S_CONSTRUCTING) return { key: `transport.build:${s.w}x${s.h}`, build: (g) => construction(g, s.w, s.h) };
+    if (s.state & S_CONSTRUCTING) return { key: `transport.build:${s.w}x${s.h}`, build: (g) => void (buildSite(g, render.assets, s.w, s.h, { height: 0.9 }) || construction(g, s.w, s.h)) };
     switch (def.key) {
       case TRANSPORT_DEFS.busDepot:
-        return { key: def.key, rotation: facing(world, s, isRoad), build: busDepot };
+        return { key: def.key, rotation: facing(world, s, isRoad), hero: true, build: crafted('busDepot', busDepot) };
       case TRANSPORT_DEFS.railStation:
-        return { key: def.key, rotation: facing(world, s, isRailSurface), build: railStation };
+        return { key: def.key, rotation: facing(world, s, isRailSurface), hero: true, build: crafted('railStation', railStation) };
       case TRANSPORT_DEFS.subwayStation:
-        return { key: def.key, rotation: facing(world, s, isRoad), build: subwayStation };
+        return { key: def.key, rotation: facing(world, s, isRoad), hero: true, build: crafted('subwayStation', subwayStation) };
       case TRANSPORT_DEFS.junction:
-        return { key: def.key, rotation: facing(world, s, isRailSurface), build: junction };
+        return { key: def.key, rotation: facing(world, s, isRailSurface), hero: true, build: crafted('junction', junction) };
       default:
         return null;
     }

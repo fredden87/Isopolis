@@ -8,6 +8,7 @@ import type { ClientCore } from '@core/client';
 import type { ClientWorld } from '@core/client';
 import { CHUNK, SURFACE_RUBBLE, WATER_FRESH, WATER_NONE, WATER_SALT } from '@core/grid';
 import {
+  assetUrls,
   glslColor,
   HEIGHT_STEP,
   mixColor,
@@ -21,11 +22,15 @@ import {
   type ChunkContext,
   type Emitter,
   type GeoBuilder,
+  type MeshAsset,
   type V3,
 } from '@core/render';
 import { hash01 } from '@core/tick';
 
 type Geometry = ReturnType<GeoBuilder['build']>;
+
+/** Built models of this slice (tools/blender/assets/terrain), by file. */
+const MODEL_FILES = import.meta.glob('./models/*.glb', { query: '?gz', import: 'default', eager: true });
 
 const GRASS_LUSH = TERRAIN.grassLush;
 const GRASS_MID = TERRAIN.grassMid;
@@ -291,7 +296,21 @@ function species(above: number, r: number): Species {
   return r < 0.45 ? 'oak' : r < 0.65 ? 'birch' : r < 0.85 ? 'poplar' : 'fir';
 }
 
+/** Number of crafted shapes per species (tools/blender/assets/terrain/trees.py). */
+const TREE_SHAPES: Record<Species, number> = { pine: 2, fir: 2, oak: 3, birch: 2, poplar: 2 };
+
+/** Looks up a crafted tree; null = draw the procedural one. Set while the tree layer builds. */
+let treeAsset: ((name: string) => MeshAsset | null) | null = null;
+
+/** Draws one tree: the crafted model of its species, scaled, turned and tinted, else the procedural one. */
 function tree(g: GeoBuilder, px: number, ground: number, pz: number, kind: Species, s: number, tone: number): void {
+  const shape = Math.floor(tone * 7.3) % TREE_SHAPES[kind];
+  const asset = treeAsset?.(`terrain/tree_${kind}_${shape}`);
+  if (asset) {
+    const t = TREES[kind];
+    g.asset(asset, { at: [px, ground, pz], scale: s, turn: tone * 4, slots: { leaf: mixColor(t.dark, t.light, tone), trunk: t.trunk } });
+    return;
+  }
   switch (kind) {
     case 'pine': {
       const green = mixColor(TREES.pine.dark, TREES.pine.light, tone);
@@ -509,12 +528,21 @@ export function registerTerrainRender(client: ClientCore): void {
     material: fallsMaterial,
     renderOrder: 3,
   });
+  // Crafted trees (`terrain/tree_<species>_<k>`): a start-up pack, since every new map has forests.
+  render.assets.register({ id: 'terrain.trees', urls: assetUrls('terrain', MODEL_FILES), startup: true, layers: ['terrain.trees'] });
   let maxTrees = render.quality === 'low' ? 1 : 3;
   render.chunks.register({
     id: 'terrain.trees',
     pass: 'surface',
     deps: ['heights', 'trees', 'surface', 'water'],
-    build: (ctx) => buildTrees(ctx, maxTrees),
+    build: (ctx) => {
+      treeAsset = (name) => render.assets.get(name);
+      try {
+        return buildTrees(ctx, maxTrees);
+      } finally {
+        treeAsset = null;
+      }
+    },
     castShadow: true,
   });
   render.onQuality((q) => {

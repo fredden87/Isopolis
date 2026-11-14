@@ -4,6 +4,8 @@ Three phases, ordered by visual payoff per millisecond. Based on the deep-resear
 summarised at the end of this file. Status values follow `docs/PLAN.md`: `todo`, `in-progress`, `done`,
 `verified`.
 
+The follow-up plan for the models themselves (Blender-built assets) is in `docs/BLENDER_ASSETS_PLAN.md`.
+
 **Ground rules for every phase**
 
 - Stay on `WebGLRenderer` (Three.js r170). The WebGPU decision is in [Not doing](#not-doing-for-now).

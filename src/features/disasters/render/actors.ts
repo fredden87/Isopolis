@@ -18,9 +18,29 @@ import {
   type Object3D,
 } from 'three';
 import type { ClientCore } from '@core/client';
-import { DISASTERS, GLOW, GeoBuilder, HEIGHT_STEP, MATERIAL, SERVICES, shade, type Emitter } from '@core/render';
+import { DISASTERS, GLOW, GeoBuilder, HEIGHT_STEP, MATERIAL, SERVICES, assetUrls, shade, type Emitter } from '@core/render';
 import { hash01 } from '@core/tick';
 import { DisastersModels, type DisasterActor, type DisasterKind, type DisastersModel } from '../contracts';
+
+/** Built models of this slice (tools/blender/assets/disasters), by file. */
+const MODEL_FILES = import.meta.glob('./models/*.glb', { query: '?gz', import: 'default', eager: true });
+
+/**
+ * Geometry of a disaster model, or of one of its moving parts (`node`): the crafted one when it
+ * is loaded and the model set is `crafted`, otherwise the procedural shape.
+ */
+function crafted(render: ClientCore['render'], name: string, node: string | undefined, fallback: () => BufferGeometry): BufferGeometry {
+  const asset = render.assets.get(`disasters/${name}`);
+  if (!asset) return fallback();
+  // Actors move over the terrain: no ground plane to bake against. `low` draws the far version.
+  return new GeoBuilder({ ground: null, lod: render.quality === 'low' ? 1 : 0 }).asset(asset, node ? { node } : {}).build();
+}
+
+/** Swaps a mesh's geometry and frees the old one. */
+function setGeometry(mesh: Mesh, geometry: BufferGeometry): void {
+  if (mesh.geometry !== geometry) mesh.geometry.dispose();
+  mesh.geometry = geometry;
+}
 
 interface ActorView {
   root: Object3D;
@@ -261,14 +281,15 @@ function makeMossback(client: ClientCore): ActorView {
   root.name = 'mossback';
   const body = new Group();
   root.add(body);
-  const shell = new Mesh(shellGeometry(), material);
+  const shell = new Mesh(crafted(render, 'mossback', undefined, shellGeometry), material);
   shell.castShadow = true;
   body.add(shell);
-  const head = new Mesh(headGeometry(), material);
+  const head = new Mesh(crafted(render, 'mossback', 'head', headGeometry), material);
   head.position.set(1.6, 0.72, 0);
   head.castShadow = true;
   body.add(head);
-  const legGeo = legGeometry();
+  let legGeo = crafted(render, 'mossback', 'leg', legGeometry);
+  const legMeshes: Mesh[] = [];
   const legs: Array<{ pivot: Group; phase: number }> = [];
   for (const [lx, lz, phase] of [
     [0.95, 0.95, 0],
@@ -280,6 +301,7 @@ function makeMossback(client: ClientCore): ActorView {
     pivot.position.set(lx, 0.62, lz);
     const leg = new Mesh(legGeo, material);
     leg.castShadow = true;
+    legMeshes.push(leg);
     pivot.add(leg);
     body.add(pivot);
     legs.push({ pivot, phase });
@@ -287,6 +309,16 @@ function makeMossback(client: ClientCore): ActorView {
   root.scale.setScalar(1.35);
   root.visible = false;
   render.surfaceGroup.add(root);
+  // The crafted parts arrive after start-up, and the model set and the preset can change.
+  const rebuild = (): void => {
+    setGeometry(shell, crafted(render, 'mossback', undefined, shellGeometry));
+    setGeometry(head, crafted(render, 'mossback', 'head', headGeometry));
+    legGeo.dispose();
+    legGeo = crafted(render, 'mossback', 'leg', legGeometry);
+    for (const leg of legMeshes) leg.geometry = legGeo;
+  };
+  render.assets.onChange(rebuild);
+  render.onQuality(rebuild);
   let gait = 0;
   let stepAcc = 0;
   return {
@@ -345,7 +377,21 @@ function vehicle(unit: 'fire' | 'police'): BufferGeometry {
 function makeUnits(client: ClientCore): (units: DisastersModel['units'], dt: number, time: number) => void {
   const render = client.render;
   const material = render.makeMaterial();
-  const geos = { fire: vehicle('fire'), police: vehicle('police') };
+  const build = (): Record<'fire' | 'police', BufferGeometry> => ({
+    fire: crafted(render, 'fireEngine', undefined, () => vehicle('fire')),
+    police: crafted(render, 'policeCar', undefined, () => vehicle('police')),
+  });
+  let geos = build();
+  const cars: Array<{ unit: 'fire' | 'police'; mesh: Mesh }> = [];
+  const rebuild = (): void => {
+    const old = geos;
+    geos = build();
+    for (const c of cars) c.mesh.geometry = geos[c.unit];
+    old.fire.dispose();
+    old.police.dispose();
+  };
+  render.assets.onChange(rebuild);
+  render.onQuality(rebuild);
   const beaconMat = {
     fire: new MeshBasicMaterial({ color: DISASTERS.fireBeacon, transparent: true, blending: AdditiveBlending, depthWrite: false }),
     police: new MeshBasicMaterial({ color: DISASTERS.policeBeacon, transparent: true, blending: AdditiveBlending, depthWrite: false }),
@@ -364,12 +410,14 @@ function makeUnits(client: ClientCore): (units: DisastersModel['units'], dt: num
     const same = views.length === units.length && views.every((v, k) => v.unit === units[k]!.unit && v.tile === units[k]!.tile);
     if (!same) {
       for (const v of views) group.remove(v.root);
+      cars.length = 0;
       views = units.map((u, k) => {
         const root = new Group();
         const c = render.tileCenter(u.tile);
         root.position.set(c.x + (k % 2) * 0.3 - 0.15, c.y, c.z + ((k >> 1) % 2) * 0.3 - 0.15);
         root.rotation.y = hash01(u.tile, k, 5) * Math.PI * 2;
         const car = new Mesh(geos[u.unit], material);
+        cars.push({ unit: u.unit, mesh: car });
         const beacon = new Mesh(beaconGeo, beaconMat[u.unit]);
         beacon.position.set(u.unit === 'fire' ? 0.2 : -0.02, u.unit === 'fire' ? 0.37 : 0.31, 0);
         const ring = new Mesh(ringGeo, ringMat[u.unit]);
@@ -401,6 +449,8 @@ export function registerActors(client: ClientCore): void {
   const shown = new Map<DisasterKind, { x: number; y: number; heading: number; target: DisasterActor }>();
   let units: DisastersModel['units'] = [];
   const syncUnits = makeUnits(client);
+  // Mossback and the emergency vehicles are rare: their models load in the background.
+  render.assets.register({ id: 'disasters.actors', urls: assetUrls('disasters', MODEL_FILES) });
 
   sim.models.on(DisastersModels.State, (m) => {
     units = m.units;

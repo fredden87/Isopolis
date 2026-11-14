@@ -1,7 +1,7 @@
 /** Hand-crafted procedural models: seaport, airport, naval yard and army base (SPEC 21). */
 import type { ClientCore, ClientWorld } from '@core/client';
 import { S_CONSTRUCTING, type Structure } from '@core/grid';
-import { GLOW, MATERIAL, NATURE, PORTS, SIGNAL, shade, type GeoBuilder } from '@core/render';
+import { GLOW, MATERIAL, NATURE, PORTS, SIGNAL, assetUrls, buildSite, shade, type GeoBuilder } from '@core/render';
 import { hash01 } from '@core/tick';
 import { PORT_DEFS } from '../contracts';
 
@@ -240,24 +240,49 @@ function construction(g: GeoBuilder, w: number, h: number): void {
   g.scaffold(w * 0.9, 0.7, h * 0.9);
 }
 
+/**
+ * Which model a port structure uses and how it is turned, from the side its water is on
+ * (0 north, 1 east, 2 south, 3 west; see waterSide). The seaport's footprint is not square, so it
+ * has one model with the quay on +Z and one with the quay on +X, each used at 0 or 2 turns; the
+ * naval yard's basin opens to +Z and is turned to the water.
+ */
+export function portPlacement(key: string, side: number): { model: string; rotation: number } {
+  if (key === PORT_DEFS.seaport) {
+    if (side === 0 || side === 2) return { model: 'seaport', rotation: side === 0 ? 2 : 0 };
+    return { model: 'seaportSide', rotation: side === 3 ? 2 : 0 };
+  }
+  if (key === PORT_DEFS.navy) return { model: 'navalYard', rotation: [2, 1, 0, 3][side] ?? 0 };
+  return { model: key === PORT_DEFS.airport ? 'airport' : 'armyBase', rotation: 0 };
+}
+
+/** Built models of this slice (tools/blender/assets/ports), by file. */
+const MODEL_FILES = import.meta.glob('./models/*.glb', { query: '?gz', import: 'default', eager: true });
+const STRUCTURE_MODELS = ['seaport', 'seaportSide', 'airport', 'navalYard', 'armyBase'];
+
 export function registerPortModels(client: ClientCore): void {
+  const { render } = client;
+  // Crafted port structures (`ports/<name>`); the procedural models are the fallback. They are
+  // late-game buildings, so the pack loads in the background.
+  render.assets.register({ id: 'ports.structures', urls: assetUrls('ports', MODEL_FILES, (f) => STRUCTURE_MODELS.includes(f)), pools: ['ports.'] });
+  const crafted = (name: string, fallback: (g: GeoBuilder) => void) => (g: GeoBuilder): void => {
+    g.assetOr(render.assets.get(`ports/${name}`), { lit: 0.6, seed: 7 }, () => fallback(g));
+  };
   client.render.structures.register('ports.', (s: Structure, def, world) => {
-    if (s.state & S_CONSTRUCTING) return { key: `ports.build:${s.w}x${s.h}`, build: (g) => construction(g, s.w, s.h) };
+    if (s.state & S_CONSTRUCTING) return { key: `ports.build:${s.w}x${s.h}`, build: (g) => void (buildSite(g, render.assets, s.w, s.h, { height: 1.2 }) || construction(g, s.w, s.h)) };
     switch (def.key) {
       case PORT_DEFS.seaport: {
-        const side = waterSide(world, s);
         // Non-square footprint: only half turns keep it in place.
-        if (side === 0 || side === 2) return { key: `${def.key}:z`, rotation: side === 0 ? 2 : 0, build: (g) => seaport(g, s.w, s.h) };
-        return { key: `${def.key}:x`, rotation: side === 3 ? 2 : 0, build: (g) => seaportSide(g, s.w, s.h) };
+        const place = portPlacement(def.key, waterSide(world, s));
+        if (place.model === 'seaport') return { key: `${def.key}:z`, rotation: place.rotation, hero: true, build: crafted('seaport', (g) => seaport(g, s.w, s.h)) };
+        return { key: `${def.key}:x`, rotation: place.rotation, hero: true, build: crafted('seaportSide', (g) => seaportSide(g, s.w, s.h)) };
       }
       case PORT_DEFS.airport:
-        return { key: def.key, build: (g) => airport(g, s.w, s.h) };
+        return { key: def.key, hero: true, build: crafted('airport', (g) => airport(g, s.w, s.h)) };
       case PORT_DEFS.navy: {
-        const side = waterSide(world, s);
-        return { key: def.key, rotation: [2, 1, 0, 3][side] ?? 0, build: navalYard };
+        return { key: def.key, rotation: portPlacement(def.key, waterSide(world, s)).rotation, hero: true, build: crafted('navalYard', navalYard) };
       }
       case PORT_DEFS.army:
-        return { key: def.key, build: armyBase };
+        return { key: def.key, hero: true, build: crafted('armyBase', armyBase) };
       default:
         return null;
     }

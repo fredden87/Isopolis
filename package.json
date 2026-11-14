@@ -9,14 +9,16 @@
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint . && node scripts/check-architecture.mjs && node scripts/check-placeholders.mjs",
+    "lint": "eslint . && node scripts/check-architecture.mjs && node scripts/check-placeholders.mjs && npm run --silent assets:check",
     "format": "prettier --write .",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "soak": "vitest run --config vitest.soak.config.ts",
     "shot": "node scripts/shot.mjs",
     "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run soak && npm run test:e2e",
-    "demo:build": "vite-node scripts/build-demo.ts"
+    "demo:build": "vite-node scripts/build-demo.ts",
+    "assets:build": "node scripts/build-assets.mjs",
+    "assets:check": "vite-node scripts/check-assets.ts"
   },
   "dependencies": {
     "n8ao": "^2.0.2",

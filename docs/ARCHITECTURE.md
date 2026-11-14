@@ -13,7 +13,8 @@ src/core/        shared kernel (no feature logic)
   sim/           SimCore, StructureStore, Treasury, CoreEvents / CoreCommands / CoreModels, createTestSim
   worker/        protocol, SimHost, bootWorker, connections
   persistence/   SaveData, serializers, migrations, JSON codec, IndexedDB slots
-  render/        RenderCore, IsoCamera, ChunkManager, InstancePools, StructureViews, overlays, particles, GeoBuilder
+  render/        RenderCore, IsoCamera, ChunkManager, InstancePools, StructureViews, overlays, particles, GeoBuilder,
+                 AssetStore + the model reader (assets.ts), level-of-detail policy (lod.ts), asset budgets
   ui/            UiCore, toolbar, menu bar, windows, status bar, dialogs, tools + tool kit, widgets, h()
   audio/         AudioCore, tone(), noise()
   client/        ClientCore, SimClient, ClientWorld, Settings
@@ -22,12 +23,15 @@ src/features/<slice>/
   contracts.ts   the ONLY file other slices may import
   sim/           register.ts (registerSim) + systems, state, command handlers — no Three.js, no DOM
   render/        chunk layers, structure models, overlays, animations
+    models/*.glb crafted models of the slice, built by tools/blender (committed)
+    packs.ts     which of them load before the first frame
   ui/            tools, windows, dialogs
   persistence.ts serializer + migrations for the slice state (registered from sim/register.ts)
   client.ts      registerClient
   index.ts       re-exports registerSim, registerClient and the contracts
   *.test.ts      colocated Vitest tests
-src/app/         composition roots: simSlices.ts, clientSlices.ts, main.ts, sim.worker.ts
+src/app/         composition roots: simSlices.ts, clientSlices.ts, main.ts, sim.worker.ts, gallery.ts
+tools/blender/   the model compiler (Blender 4.3, Python): isokit/ library, assets/<slice>/ generators, build.py
 ```
 
 Import aliases: `@core/<folder>` and `@features/<slice>/contracts`.
@@ -196,6 +200,110 @@ Client notes:
   'rumble' | 'explosion' | 'click')`; register more with `client.audio.register(name, recipe)`.
 - The UI must stay readable at 1366×768 and never log console errors.
 
+## Crafted models
+
+Buildings, vehicles and props are drawn from models that Python scripts build in Blender
+(`docs/BLENDER_ASSETS_PLAN.md`). Blender is an offline compiler: `npm run assets:build` writes small
+`.glb` files into `src/features/<slice>/render/models/`, they are committed, and nothing else in the
+project needs Blender. Every model keeps its procedural version as the fallback: `assets.get()` returns
+null in `classic` mode, while a pack is still loading and when a file is missing or broken.
+
+```
+tools/blender/assets/<slice>/*.py   generators (the source of truth)
+        |  npm run assets:build     Blender: build twice (lod0, lod1), bake occlusion with Cycles, export
+        v
+src/features/<slice>/render/models/<file>.glb
+        |  AssetStore (core/render/assets.ts): fetched in packs, decoded by our own small reader
+        v
+g.asset(mesh, { at, turn, slots, on, lit, seed })   ->   the same BufferGeometry as procedural parts
+```
+
+A model stores no colours. Every vertex carries a role index, the baked occlusion, a local outline
+surface number and a random value per part. A role is a name: a palette path (`MATERIAL.brick`,
+`SERVICES.police.navy`) or a slot the view fills in (`slot.wall`, `slot.roof`, ...), optionally with a
+factor and a night glow: `slot.wall*0.72`, `slot.win|slot.glow?` (a window, lit by its random value),
+`GLOW.lens|GLOW.warm` (glows while the building is on), `SIGNAL.red|GLOW.red!` (always). So wealth
+tier, the abandoned look and the on / off state are recolours of one mesh.
+
+### How to add a crafted model
+
+1. **Write the brief, then the generator.** In `tools/blender/assets/<slice>/<module>.py`:
+
+   ```python
+   from isokit import facade, model
+
+   @model('services/police', footprint=(2, 2), kind='landmark', brief='''
+       A two-storey precinct with a garage wing.
+       Silhouette: flat block with a blue roof lamp and a radio mast.
+       Identity: navy trim (SERVICES.police.navy) on a pale wall.''')
+   def police(m):
+       body = (-0.9, 0, -0.9, 1.25, 0.62, 1.05)          # x, y, z, w, h, d like GeoBuilder.box
+       m.box(*body, 'SERVICES.police.wall', top='MATERIAL.roofGrey')
+       facade.windows(m, body, 'nesw', rows=2, role='MATERIAL.glassDark|GLOW.warm?')
+       with m.detail():                                   # only in lod0
+           m.box(-0.78, 0.71, -0.8, 0.03, 0.55, 0.03, 'MATERIAL.steelLight')
+       m.anchor('beacon', -0.77, 1.28, -0.79)             # a point for an effect
+   ```
+
+   Model space is the game's: one unit per tile, footprint centred on the origin, ground at Y = 0, Y up.
+   The name is `<slice>/<file>`; `kind` picks the triangle budget (`core/render/assetBudgets.ts`).
+   Helpers are in `tools/blender/isokit`: `parts.py` (box, cyl, lathe, prism, gable, hip, frustum, slab,
+   tube, blob, ring, decal, `at()`, `detail()`, `group()`, `node()`, `anchor()`), `facade.py` (windows,
+   doors, shopfronts, awnings, cornices, parapets, balconies, dormers, chimneys). Parts are closed
+   solids; the exporter removes what nobody can see. Colours are role names only: if a colour is
+   missing, add a named role to `core/render/palette.ts`.
+2. **Build and look.** `npm run assets:build -- --only services/police --sheets` writes the `.glb` and a
+   contact sheet (four rotations, day and night) to `docs/screenshots/assets/`. Open the sheet, then the
+   model in the game: `?gallery&models=crafted` against `?gallery&models=classic`
+   (`npm run shot`, `iso.gallery.focus('<slice>')`).
+3. **Use it in the view**, next to the procedural model:
+
+   ```ts
+   const MODEL_FILES = import.meta.glob('./render/models/*.glb', { query: '?gz', import: 'default', eager: true });
+   render.assets.register({ id: 'services', urls: assetUrls('services', MODEL_FILES), pools: ['services.'] });
+
+   build: (g) => {
+     const asset = render.assets.get('services/police');
+     if (asset) g.asset(asset, { on, lit: 0.6, seed: 11 });
+     else police(g, on);                                  // the procedural model stays as the fallback
+   }
+   ```
+
+   The `?gz` query resolves to the model's URL: the plain file on the dev server, a gzip-compressed
+   `x.glb-<hash>.gz` in the production build (`vite.config.ts`), which `AssetStore` inflates after
+   the fetch. So the download budget does not depend on the web server compressing `.glb` files.
+   `pools` are the instance-pool key prefixes to rebuild when the pack arrives or the player switches
+   the model set (`layers` for chunk layers). Effects read their positions from the model:
+   `anchorPoints(asset, 'smoke', rotation, [cx, baseY, cz])`. Say in the slice's `render/packs.ts`
+   whether the model belongs to the start-up pack.
+4. **Check.** `npm run assets:check` (part of `npm run lint`, no Blender needed) validates the contract,
+   the triangle and download budgets, and that every built file matches its sources: after changing a
+   generator or `isokit`, rebuild, or lint fails with "stale".
+
+Levels of detail: every model has a near and a far version, made by running the generator twice (the
+helpers drop detail, thin parts and bevels and merge window grids into bands when `m.far`). `low`
+quality always draws the far version; `high` draws the near version from the normal zoom; `medium`
+does that for landmarks (pools registered with `hero: true`) and keeps zone buildings far
+(`core/render/lod.ts` has the table and the measured reason). `InstancePools.setLod()` swaps geometry
+without touching instances; `invalidate(prefix)` rebuilds models in place. Chunk layers (trees, street
+furniture) bake one level into their geometry: near on `high` only.
+
+Other things a view can do with a model:
+
+- **Moving parts** are nodes: `r = m.node('rotor')` in the generator, `g.asset(asset, { node: 'rotor' })`
+  into a geometry of its own in the view (wind rotor, clarifier scraper, Mossback's head and legs).
+- **One model at any height:** `g.asset(asset, { stretch })` scales the height only (bridge piers,
+  tunnel headwalls).
+- **Many models in one geometry:** chunk layers call `g.asset()` once per tree or lamp; zone buildings
+  add their lot dressing with a second call.
+
+Experiments (all off by default; Options menu, or `&experiments=detail,bevels,portraits`):
+`Renderer.setDetailTexture()` adds a `detail` attribute to asset geometry and a texture read to the
+city shader (a define, so the shader is unchanged while it is off); `Renderer.setSmoothBevels()`
+smooths the normals of bevel strips on near hero models when their geometry is built;
+`portraitUrl(key)` (`core/render/portraits.ts`) gives the Blender portrait of a landmark, written by
+`npm run assets:build -- --portraits`. `docs/BLENDER_ASSETS_PLAN.md` (phase 6) says what each costs.
+
 ## Trying your slice in the browser
 
 ```
@@ -203,6 +311,10 @@ npx vite --port <your port> --strictPort            # dev server (keep it in the
 npm run shot -- --url "http://127.0.0.1:<port>/?autostart&size=64&seed=7" --out tmp/<you>/shot.png \
     --eval "await iso.client.sim.exec({name:'core.placeStructure'}, {key:'power.coal', x:20, y:20}); return iso.client.sim.state"
 ```
+
+`npm run shot` also takes `--scale 2` (twice the pixels) and `--clip x,y,w,h` for close-ups, and waits
+for the model packs that load in the background. `?gallery` shows every model on a flat map
+(`&tier=`, `&state=aband|build|off`), `&models=classic` the procedural models.
 
 `?autostart` founds a city at once (`&flat` for a flat map, `&size=`, `&seed=`, `&year=`). In `--eval`
 code `iso.client` is the `ClientCore`; commands can be issued by name with

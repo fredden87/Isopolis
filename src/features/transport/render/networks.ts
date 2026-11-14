@@ -4,7 +4,7 @@
  * tunnel portals (surface pass); subway tubes, bores and stations (underground pass).
  */
 import type { ClientCore, ClientWorld } from '@core/client';
-import { GLOW, HEIGHT_STEP, MATERIAL, SIGNAL, TRANSPORT, shade, type ChunkContext, type GeoBuilder } from '@core/render';
+import { GLOW, HEIGHT_STEP, MATERIAL, SIGNAL, TRANSPORT, assetUrls, shade, type ChunkContext, type GeoBuilder, type MeshAsset } from '@core/render';
 import { hash01 } from '@core/tick';
 import { tunnelAlongY, tunnelNet, TUNNEL_RAIL } from '../config';
 import { TRANSPORT_DEFS, TRANSPORT_LAYERS, TRANSPORT_TUNNEL_LAYER } from '../contracts';
@@ -78,10 +78,30 @@ function bits(mask: number): number {
   return (mask & 1) + ((mask >> 1) & 1) + ((mask >> 2) & 1) + ((mask >> 3) & 1);
 }
 
+/** Built models of this slice (tools/blender/assets/transport), by file. */
+const MODEL_FILES = import.meta.glob('./models/*.glb', { query: '?gz', import: 'default', eager: true });
+/** The crafted street furniture of the network layer (tools/blender/assets/transport/furniture.py). */
+const FURNITURE = ['streetLight', 'highwayLight', 'crossingGate', 'bridgePier', 'bridgeRail', 'portalRoad', 'portalRail'];
+
+/** Looks up a crafted piece; null = draw the procedural one. Set while the surface layer builds. */
+let furniture: ((name: string) => MeshAsset | null) | null = null;
+const piece = (name: string): MeshAsset | null => furniture?.(`transport/${name}`) ?? null;
+
+/** Quarter turns that take a model's +X to the direction (dx, dz). */
+function turnTo(dx: number, dz: number): number {
+  return Math.atan2(-dz, dx) / (Math.PI / 2);
+}
+
 function streetLight(g: GeoBuilder, S: Sampler, x: number, y: number, u: number, v: number, du: number, dv: number, tall = 0.42): void {
   const base = S(u, v);
   const px = x + u;
   const pz = y + v;
+  const crafted = piece('streetLight');
+  if (crafted) {
+    // The arm of the model reaches along +X: turn it over the road.
+    g.asset(crafted, { at: [px, base, pz], turn: turnTo(du, dv), scale: tall / 0.42 });
+    return;
+  }
   g.box(px - 0.014, base, pz - 0.014, 0.028, tall, 0.028, POLE);
   // Arm reaching over the road and the lamp head.
   const ax = px + du * 0.1;
@@ -200,13 +220,18 @@ function drawHighway(g: GeoBuilder, S: Sampler, x: number, y: number, mask: numb
   }
   if (lights && (straightNS || straightEW) && (x + y) % 2 === 0) {
     const base = S(0.5, 0.5) + L_ROAD + 0.07;
-    g.box(x + 0.485, base, y + 0.485, 0.03, 0.55, 0.03, POLE);
+    const mast = piece('highwayLight');
+    // The arms of the model reach along X, one over each carriageway.
+    if (mast) g.asset(mast, { at: [x + 0.5, base, y + 0.5], turn: straightNS ? 0 : 1 });
+    else g.box(x + 0.485, base, y + 0.485, 0.03, 0.55, 0.03, POLE);
     const along = straightNS ? [1, 0] : [0, 1];
     for (const sgn of [-1, 1]) {
       const hx = x + 0.5 + along[0]! * 0.14 * sgn;
       const hz = y + 0.5 + along[1]! * 0.14 * sgn;
-      g.box(Math.min(x + 0.5, hx) - 0.01, base + 0.53, Math.min(y + 0.5, hz) - 0.01, Math.abs(hx - x - 0.5) + 0.02, 0.02, Math.abs(hz - y - 0.5) + 0.02, POLE);
-      g.box(hx - 0.04, base + 0.5, hz - 0.04, 0.08, 0.03, 0.08, LAMP, { glow: LAMP_GLOW, top: POLE });
+      if (!mast) {
+        g.box(Math.min(x + 0.5, hx) - 0.01, base + 0.53, Math.min(y + 0.5, hz) - 0.01, Math.abs(hx - x - 0.5) + 0.02, 0.02, Math.abs(hz - y - 0.5) + 0.02, POLE);
+        g.box(hx - 0.04, base + 0.5, hz - 0.04, 0.08, 0.03, 0.08, LAMP, { glow: LAMP_GLOW, top: POLE });
+      }
       lightPool(g, S, x, y, 0.5 + along[0]! * 0.25 * sgn, 0.5 + along[1]! * 0.25 * sgn, HW_ASPHALT);
     }
   }
@@ -254,8 +279,14 @@ function drawCrossing(g: GeoBuilder, S: Sampler, x: number, y: number, roadMask:
         [0.08, 0.84],
         [0.92, 0.16],
       ];
+  const gate = piece('crossingGate');
   for (const [u, v] of posts) {
     const base = S(u, v) + L_WALK;
+    if (gate) {
+      // The barrier arm of the model points along +X: turn it across the road, toward the tile centre.
+      g.asset(gate, { at: [x + u, base, y + v], turn: roadAlongX ? (v < 0.5 ? 3 : 1) : u < 0.5 ? 0 : 2 });
+      continue;
+    }
     g.box(x + u - 0.02, base, y + v - 0.02, 0.04, 0.24, 0.04, MATERIAL.white);
     g.box(x + u - 0.022, base + 0.08, y + v - 0.022, 0.044, 0.04, 0.044, TRANSPORT.gateBand);
     g.box(x + u - 0.03, base + 0.24, y + v - 0.03, 0.06, 0.04, 0.06, TRANSPORT.gateLamp, { glow: GLOW.red });
@@ -287,18 +318,28 @@ function drawBridge(g: GeoBuilder, world: ClientWorld, info: BridgeInfo, x: numb
     g.quad(p0, p1, p2, p3, color);
     g.quad(p3, p2, p1, p0, shade(color, 0.85));
   };
+  // A pier under the deck at position `a` along the bridge: the crafted pier stretched from the
+  // bed to the deck (its cutwaters point up and down stream), else the procedural block.
+  const pier = (a: number, y0: number, y1: number, fallback: () => void): void => {
+    const crafted = piece('bridgePier');
+    if (!crafted || y1 - y0 < 0.05) return fallback();
+    g.asset(crafted, { at: along === 'x' ? [x + a, y0, y + 0.5] : [x + 0.5, y0, y + a], turn: along === 'x' ? 0 : 1, stretch: y1 - y0 });
+  };
   box(0, 1, 0.02, 0.98, top - 0.13, top - 0.005, deckColor);
   if (info.type === 1) {
     // Causeway: a pier under every tile and low parapets.
-    box(0.38, 0.62, 0.12, 0.88, bed, top - 0.13, CONCRETE);
-    box(0, 1, 0.02, 0.06, top, top + 0.07, MATERIAL.concreteLight);
-    box(0, 1, 0.94, 0.98, top, top + 0.07, MATERIAL.concreteLight);
+    pier(0.5, bed, top - 0.13, () => box(0.38, 0.62, 0.12, 0.88, bed, top - 0.13, CONCRETE));
+    const rail = piece('bridgeRail');
+    for (const c of [0.04, 0.96]) {
+      if (rail) g.asset(rail, { at: along === 'x' ? [x + 0.5, top, y + c] : [x + c, top, y + 0.5], turn: along === 'x' ? 0 : 1 });
+      else box(0, 1, c - 0.02, c + 0.02, top, top + 0.07, MATERIAL.concreteLight);
+    }
     return;
   }
   if (info.type === 2 || info.type === 0) {
     const steel = info.type === 2 ? TRANSPORT.girderGreen : TRANSPORT.girderBrown;
     const hgt = info.type === 2 ? 0.42 : 0.34;
-    if (k === 0 || k === len - 1 || k % 4 === 2) box(0.35, 0.65, 0.1, 0.9, bed, top - 0.13, CONCRETE);
+    if (k === 0 || k === len - 1 || k % 4 === 2) pier(0.5, bed, top - 0.13, () => box(0.35, 0.65, 0.1, 0.9, bed, top - 0.13, CONCRETE));
     for (const c of [0.05, 0.95]) {
       box(0, 1, c - 0.02, c + 0.02, top + hgt - 0.04, top + hgt, steel);
       box(0, 1, c - 0.02, c + 0.02, top, top + 0.04, steel);
@@ -324,7 +365,7 @@ function drawBridge(g: GeoBuilder, world: ClientWorld, info: BridgeInfo, x: numb
     return top + towerH - (towerH - 0.35) * 4 * m * (1 - m);
   };
   if (k === t1 || k === t2) {
-    box(0.36, 0.64, 0.1, 0.9, bed, top - 0.13, CONCRETE);
+    pier(0.5, bed, top - 0.13, () => box(0.36, 0.64, 0.1, 0.9, bed, top - 0.13, CONCRETE));
     for (const c of [0.03, 0.97]) box(0.4, 0.6, c - 0.06, c + 0.06, top - 0.13, top + towerH, red);
     box(0.42, 0.58, 0.0, 1.0, top + 1.0, top + 1.1, red);
     box(0.42, 0.58, 0.0, 1.0, top + towerH - 0.1, top + towerH, red);
@@ -343,6 +384,17 @@ function drawPortal(g: GeoBuilder, S: Sampler, x: number, y: number, d: number, 
   const ground = Math.min(S(0.5, 0.5), S(d === 1 ? 1 : d === 3 ? 0 : 0.5, d === 0 ? 0 : d === 2 ? 1 : 0.5));
   const h = Math.max(0.6, hill - ground + 0.12);
   const open = 0.42;
+  const crafted = piece(rail ? 'portalRail' : 'portalRoad');
+  if (crafted) {
+    // The model's mouth looks along +Z; it stands on the tile edge of direction d (0 north,
+    // 1 east, 2 south, 3 west) and looks back into the tile.
+    const at: [number, number, number] = d === 0 ? [x + 0.5, ground - 0.05, y] : d === 2 ? [x + 0.5, ground - 0.05, y + 1] : d === 1 ? [x + 1, ground - 0.05, y + 0.5] : [x, ground - 0.05, y + 0.5];
+    const turn = d === 0 ? 0 : d === 2 ? 2 : d === 1 ? 3 : 1;
+    // The headwall is one unit tall and stretches up the hillside; the mouth keeps its size.
+    g.asset(crafted, { at, turn, stretch: h });
+    g.asset(crafted, { at: [at[0], ground, at[2]], turn, node: 'mouth' });
+    return;
+  }
   const color = TRANSPORT.portal;
   const t = 0.16;
   const w0 = rail ? 0.25 : 0.18;
@@ -487,13 +539,22 @@ export function registerNetworkRender(client: ClientCore): void {
   const { render } = client;
   const deps = ['surface', 'heights', 'water', 'waterLevel', TRANSPORT_LAYERS.deck, TRANSPORT_TUNNEL_LAYER];
   const lights = (): boolean => render.quality !== 'low';
+  // Crafted street furniture: small pieces every road needs, so they load before the first frame.
+  render.assets.register({ id: 'transport.furniture', urls: assetUrls('transport', MODEL_FILES, (f) => FURNITURE.includes(f)), startup: true, layers: ['transport.networks'] });
   render.chunks.register({
     id: 'transport.networks',
     pass: 'surface',
     deps,
     castShadow: true,
     receiveShadow: true,
-    build: (ctx) => buildSurface(ctx, lights),
+    build: (ctx) => {
+      furniture = (name) => render.assets.get(name);
+      try {
+        return buildSurface(ctx, lights);
+      } finally {
+        furniture = null;
+      }
+    },
   });
   render.chunks.register({
     id: 'transport.underground',

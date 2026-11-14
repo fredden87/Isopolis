@@ -29,6 +29,7 @@
  * roof) are left out of the built geometry, which pays for most of those extra triangles.
  */
 import { BufferAttribute, BufferGeometry, Color } from 'three';
+import type { MeshAsset, MeshPrimitive, RoleSpec } from './assets';
 
 const colorCache = new Map<number, [number, number, number]>();
 const scratch = new Color();
@@ -201,6 +202,176 @@ function compact(src: readonly number[] | Float32Array, itemSize: number, drop: 
 }
 
 export type V3 = readonly [number, number, number];
+
+/** Colour of a slot the view did not fill in: loud on purpose, so a missing slot is noticed. */
+const MISSING_SLOT = 0xff00ff;
+const STRAIGHT = [0, 1, 2] as const;
+const MIRRORED = [0, 2, 1] as const;
+
+/**
+ * GeoBuilder's baked directional look as a factor on the colour of a face: faces differ a little
+ * by the side they point to (the values box() uses for its four walls and its top). Crafted
+ * assets get the same factor from their face normal, so both kinds of model shade alike.
+ */
+export function directionShade(nx: number, ny: number, nz: number): number {
+  return nx * nx * (nx > 0 ? 0.92 : 0.8) + ny * ny * (ny > 0 ? 1.08 : 0.6) + nz * nz * (nz > 0 ? 1 : 0.86);
+}
+
+/** Whether a window with the given random value is lit (stable for a seed). */
+export function windowLit(vari: number, seed: number, lit: number): boolean {
+  if (lit <= 0) return false;
+  const h = Math.imul(vari * 2654435761 + seed * 40503, 2246822519) >>> 0;
+  return h / 4294967296 < lit;
+}
+
+/**
+ * Experiments of docs/BLENDER_ASSETS_PLAN.md phase 6 that change how assets are appended. Both
+ * are off by default; the renderer switches them (Renderer.setDetailTexture, setSmoothBevels)
+ * and rebuilds the models.
+ */
+export interface AssetExperiments {
+  /** 6.1: write the `detail` attribute (which pattern of the detail texture a face shows). */
+  detail: boolean;
+  /** 6.2: smooth normals across the bevelled edges of hero models. */
+  smoothBevels: boolean;
+}
+const experiments: AssetExperiments = { detail: false, smoothBevels: false };
+export function setAssetExperiments(next: Partial<AssetExperiments>): void {
+  Object.assign(experiments, next);
+}
+export function assetExperiments(): Readonly<AssetExperiments> {
+  return experiments;
+}
+
+/** Patterns of the detail texture, by channel: masonry courses, roof tiles, ground grain. */
+export const DETAIL_NONE = 0;
+export const DETAIL_COURSES = 1;
+export const DETAIL_TILES = 2;
+export const DETAIL_GRAIN = 3;
+const COURSE_SLOTS = ['wall', 'wall2'];
+const GRAIN_SLOTS = ['lot', 'flat', 'ground'];
+
+/**
+ * Which pattern a role's surfaces may show, from its name: walls and masonry take courses,
+ * roofs take tiles, lots and paving take grain. Glass, trims, signs and anything that glows stay
+ * plain. The facing of each face decides whether the pattern applies (detailOf).
+ */
+export function detailPattern(role: RoleSpec): number {
+  if (role.glow || role.glowSlot) return DETAIL_NONE;
+  if (role.slot) return COURSE_SLOTS.includes(role.slot) ? DETAIL_COURSES : role.slot === 'roof' ? DETAIL_TILES : GRAIN_SLOTS.includes(role.slot) ? DETAIL_GRAIN : DETAIL_NONE;
+  const name = role.name.split('*')[0]!.split('|')[0]!;
+  if (/glass|win|trim|sign|steel|metal|pipe/i.test(name)) return DETAIL_NONE;
+  if (/roof/i.test(name)) return DETAIL_TILES;
+  if (/brick|stone|concrete|wall|hall|block|plaster/i.test(name)) return DETAIL_COURSES;
+  if (/asphalt|gravel|paving|pad|lot|yard|apron|tarmac/i.test(name)) return DETAIL_GRAIN;
+  return DETAIL_NONE;
+}
+
+/** The pattern a face shows: courses on walls, tiles on pitched roofs, grain on level ground. */
+export function detailOf(pattern: number, ny: number): number {
+  if (pattern === DETAIL_COURSES) return Math.abs(ny) < 0.3 ? pattern : DETAIL_NONE;
+  if (pattern === DETAIL_TILES) return ny > 0.25 && ny < 0.98 ? pattern : DETAIL_NONE;
+  if (pattern === DETAIL_GRAIN) return ny > 0.9 ? pattern : DETAIL_NONE;
+  return DETAIL_NONE;
+}
+
+/** A face thinner than this (tiles) with a diagonal normal is a bevel strip. */
+const BEVEL_WIDTH = 0.04;
+const smoothCache = new WeakMap<MeshPrimitive, Float32Array>();
+
+/**
+ * Vertex normals with the bevel strips smoothed (experiment 6.2): every vertex of a bevel strip
+ * takes the normal of the flat face it touches, so the light runs across the strip from one face
+ * to the other like on a rounded edge. Flat faces keep their own normals. Cached per primitive.
+ */
+export function smoothBevelNormals(prim: MeshPrimitive): Float32Array {
+  const cached = smoothCache.get(prim);
+  if (cached) return cached;
+  const { position: p, normal: n, count } = prim;
+  const out = Float32Array.from(n);
+  const tris = count / 3;
+  const bevel = new Uint8Array(tris);
+  const keyOf = (v: number): number => ((Math.round(p[v * 3]! * 1024) + 32768) * 65536 + Math.round(p[v * 3 + 1]! * 1024) + 32768) * 65536 + Math.round(p[v * 3 + 2]! * 1024) + 32768;
+  const flat = new Map<number, number[]>();
+  for (let t = 0; t < tris; t++) {
+    const a = t * 9;
+    const ux = p[a + 3]! - p[a]!;
+    const uy = p[a + 4]! - p[a + 1]!;
+    const uz = p[a + 5]! - p[a + 2]!;
+    const vx = p[a + 6]! - p[a]!;
+    const vy = p[a + 7]! - p[a + 1]!;
+    const vz = p[a + 8]! - p[a + 2]!;
+    const area2 = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+    const longest = Math.max(Math.hypot(ux, uy, uz), Math.hypot(vx, vy, vz), Math.hypot(vx - ux, vy - uy, vz - uz));
+    const axis = Math.max(Math.abs(n[a]!), Math.abs(n[a + 1]!), Math.abs(n[a + 2]!));
+    if (longest > 0 && area2 / longest < BEVEL_WIDTH && axis < 0.97) bevel[t] = 1;
+    else {
+      for (let k = 0; k < 3; k++) {
+        const key = keyOf(t * 3 + k);
+        const list = flat.get(key);
+        if (list) list.push(t);
+        else flat.set(key, [t]);
+      }
+    }
+  }
+  for (let t = 0; t < tris; t++) {
+    if (!bevel[t]) continue;
+    for (let k = 0; k < 3; k++) {
+      const v = t * 3 + k;
+      const near = flat.get(keyOf(v));
+      if (!near) continue;
+      let best = 0.45;
+      let pick = -1;
+      for (const f of near) {
+        const d = n[v * 3]! * n[f * 9]! + n[v * 3 + 1]! * n[f * 9 + 1]! + n[v * 3 + 2]! * n[f * 9 + 2]!;
+        if (d > best) {
+          best = d;
+          pick = f;
+        }
+      }
+      if (pick < 0) continue;
+      out[v * 3] = n[pick * 9]!;
+      out[v * 3 + 1] = n[pick * 9 + 1]!;
+      out[v * 3 + 2] = n[pick * 9 + 2]!;
+    }
+  }
+  smoothCache.set(prim, out);
+  return out;
+}
+
+/** Options of GeoBuilder.asset(). */
+export interface AssetOptions {
+  /** Where the asset's origin goes (default the builder's origin). */
+  at?: V3;
+  /** Quarter turns around Y, the same sense as a structure's rotation. Fractions turn freely. */
+  turn?: number;
+  /** Mirror along X before turning. */
+  mirror?: boolean;
+  /** Uniform scale (trees). */
+  scale?: number;
+  /** Extra vertical scale on top of `scale` (bridge piers and tunnel portals of any height). */
+  stretch?: number;
+  /** Level of detail; default: the builder's (`GeoBuilderOptions.lod`). */
+  lod?: 0 | 1;
+  /** A named moving part of the asset instead of its body (a wind rotor). */
+  node?: string;
+  /** Colours of the slots the asset's roles refer to (sRGB hex; 0 for a glow slot = no glow). */
+  slots?: Readonly<Record<string, number>>;
+  /**
+   * false switches off every glow except beacons and paints palette roles in their `...Off`
+   * colour where the palette has one (a building without power). Default true.
+   */
+  on?: boolean;
+  /** Share of windows that are lit, 0..1 (default 0.55). */
+  lit?: number;
+  /** Seed of the window pattern. */
+  seed?: number;
+  /** Applied to the day colour of palette roles (the abandoned look greys them; slots are the view's). */
+  recolor?: (hex: number, role: string) => number;
+  /** Give the asset's parts outline surfaces (default: the builder's `autoSurface`). */
+  surfaces?: boolean;
+}
+
 /** Baked occlusion of a triangle: one value for the whole face or one per vertex (0 = open .. 1 = occluded). */
 export type Occlusion3 = number | readonly [number, number, number];
 /** Baked occlusion of a quad: one value for the whole face or one per corner a, b, c, d. */
@@ -221,6 +392,8 @@ export interface GeoBuilderOptions {
   autoSurface?: boolean;
   /** Whether structure-sized boxes get a roof rim and wall-top band by default (default true). */
   autoRim?: boolean;
+  /** Level of detail asset() appends by default: 0 near, 1 far (default 0). */
+  lod?: 0 | 1;
 }
 
 /** Options every part helper (box, gable, pyramid, cylinder) understands. */
@@ -261,6 +434,8 @@ export class GeoBuilder {
   private glo: number[] = [];
   private occ: number[] = [];
   private sid: number[] = [];
+  /** Detail pattern per vertex (experiment 6.1); allocated by the first asset that writes one. */
+  private det: number[] | null = null;
   private anyGlow = false;
   /** Outline surface id given to the geometry that is added next (0 = none). */
   private surfaceId = 0;
@@ -268,6 +443,10 @@ export class GeoBuilder {
   private readonly bake: BakeMode;
   private readonly autoSurface: boolean;
   private readonly autoRim: boolean;
+  /** Level of detail of appended assets. */
+  readonly lod: 0 | 1;
+  /** Whether the geometry would differ at the other level of detail (an asset was appended). */
+  lodVaries = false;
   /** Recorded solids (stride SOL), parts to bake (stride PART) and box tops (stride TOP). */
   private sol: number[] = [];
   private parts: number[] = [];
@@ -281,6 +460,7 @@ export class GeoBuilder {
     this.bake = opts.bake ?? 'full';
     this.autoSurface = opts.autoSurface ?? true;
     this.autoRim = opts.autoRim ?? true;
+    this.lod = opts.lod ?? 0;
   }
 
   get vertexCount(): number {
@@ -596,6 +776,7 @@ export class GeoBuilder {
     for (const v of other.occ) this.occ.push(v);
     for (const v of other.sid) this.sid.push(v);
     this.anyGlow = this.anyGlow || other.anyGlow;
+    this.lodVaries = this.lodVaries || other.lodVaries;
     const s = other.sol;
     for (let o = 0; o < s.length; o += SOL) {
       this.pushSolid(s[o]! + dx, s[o + 1]! + dy, s[o + 2]! + dz, s[o + 3]! + dx, s[o + 4]! + dy, s[o + 5]! + dz, s[o + 6]!, s[o + 7]!);
@@ -619,6 +800,144 @@ export class GeoBuilder {
         own >= 0 ? own + solOffset : -1,
       );
     }
+    return this;
+  }
+
+  /**
+   * Appends a crafted model asset (docs/BLENDER_ASSETS_PLAN.md): its triangles are copied with
+   * their baked occlusion, its roles are resolved to colours and night glow, and its outline
+   * surfaces get fresh ids. In a `full` bake its main masses are recorded as solids, so procedural
+   * parts placed on or beside it still get their contact shading.
+   */
+  asset(mesh: MeshAsset, opts: AssetOptions = {}): this {
+    const lod = opts.lod ?? this.lod;
+    const prim = opts.node ? mesh.nodes[opts.node]?.[lod] : mesh.lods[lod];
+    if (!prim) return this;
+    this.lodVaries = true;
+    const at = opts.at ?? [0, 0, 0];
+    const scale = opts.scale ?? 1;
+    const scaleY = scale * (opts.stretch ?? 1);
+    const turn = opts.turn ?? 0;
+    const angle = (turn * Math.PI) / 2;
+    const quarter = Number.isInteger(turn);
+    const cos = quarter ? Math.round(Math.cos(angle)) : Math.cos(angle);
+    const sin = quarter ? Math.round(Math.sin(angle)) : Math.sin(angle);
+    const mx = opts.mirror ? -1 : 1;
+    const on = opts.on ?? true;
+    const lit = opts.lit ?? 0.55;
+    const seed = opts.seed ?? 1;
+    const slots = opts.slots;
+    // Day colour (sRGB hex) and glow (linear) per role.
+    const roles = mesh.roles;
+    const day = new Array<number>(roles.length);
+    const glows = new Array<readonly [number, number, number] | null>(roles.length);
+    for (let r = 0; r < roles.length; r++) {
+      const role = roles[r]!;
+      let c = role.slot ? (slots?.[role.slot] ?? MISSING_SLOT) : on ? role.color : role.offColor;
+      if (role.factor !== 1) c = shade(c, role.factor);
+      day[r] = opts.recolor && !role.slot ? opts.recolor(c, role.name) : c;
+      const gl = role.glowSlot ? (slots?.[role.glowSlot] ?? 0) : role.glow;
+      glows[r] = gl && (on || role.glowMode === 'always') ? linear(gl) : null;
+    }
+    const useSurfaces = opts.surfaces ?? this.autoSurface;
+    const surfaceMap: number[] = [];
+    const shaded = new Map<number, [number, number, number]>();
+    const { position, normal, role: roleOf, occlusion, surface, vari } = prim;
+    const order = opts.mirror ? MIRRORED : STRAIGHT;
+    // One colour per role and facing; the key packs the role with the quantised normal.
+    const colourOf = (r: number, nx: number, ny: number, nz: number): [number, number, number] => {
+      const key = ((r * 256 + Math.round(nx * 127) + 128) * 256 + Math.round(ny * 127) + 128) * 256 + Math.round(nz * 127) + 128;
+      let col = shaded.get(key);
+      if (!col) {
+        col = linear(shade(day[r]!, directionShade(nx, ny, nz)));
+        shaded.set(key, col);
+      }
+      return col;
+    };
+    // Experiments (phase 6), both off by default.
+    const patterns = experiments.detail ? roles.map(detailPattern) : null;
+    if (patterns && !this.det) this.det = [];
+    const smooth = experiments.smoothBevels && mesh.kind === 'hero' && lod === 0 ? smoothBevelNormals(prim) : null;
+    for (let t = 0; t < prim.count; t += 3) {
+      const r = roleOf[t]!;
+      const lx = normal[t * 3]! * mx;
+      const ny = normal[t * 3 + 1]!;
+      const lz = normal[t * 3 + 2]!;
+      const nx = lx * cos + lz * sin;
+      const nz = -lx * sin + lz * cos;
+      const col = colourOf(r, nx, ny, nz);
+      const detail = patterns ? detailOf(patterns[r]!, ny) : 0;
+      let glow = glows[r] ?? null;
+      if (glow && roles[r]!.glowMode === 'window' && !windowLit(vari[t]!, seed, lit)) glow = null;
+      if (glow) this.anyGlow = true;
+      let sid = 0;
+      if (useSurfaces) {
+        const local = surface[t]!;
+        if (local) sid = surfaceMap[local] ??= nextSurfaceId();
+      }
+      for (let k = 0; k < 3; k++) {
+        const v = t + order[k]!;
+        const px = position[v * 3]! * mx * scale;
+        const py = position[v * 3 + 1]! * scaleY;
+        const pz = position[v * 3 + 2]! * scale;
+        this.pos.push(at[0] + px * cos + pz * sin, at[1] + py, at[2] - px * sin + pz * cos);
+        if (this.det) {
+          // Geometry added before the first asset has no pattern.
+          while (this.det.length < this.sid.length) this.det.push(0);
+          this.det.push(detail);
+        }
+        const sx = smooth ? smooth[v * 3]! * mx : lx;
+        if (smooth && (sx !== lx || smooth[v * 3 + 1] !== ny || smooth[v * 3 + 2] !== lz)) {
+          // A bevel strip: the vertex is lit and shaded like the flat face it touches.
+          const sy = smooth[v * 3 + 1]!;
+          const sz = smooth[v * 3 + 2]!;
+          const wx = sx * cos + sz * sin;
+          const wz = -sx * sin + sz * cos;
+          const c = colourOf(r, wx, sy, wz);
+          this.nor.push(wx, sy, wz);
+          this.col.push(c[0], c[1], c[2]);
+        } else {
+          this.nor.push(nx, ny, nz);
+          this.col.push(col[0], col[1], col[2]);
+        }
+        if (glow) this.glo.push(glow[0], glow[1], glow[2]);
+        else this.glo.push(0, 0, 0);
+        this.occ.push(occlusion[v]! / 255);
+        this.sid.push(sid);
+      }
+    }
+    if (this.bake === 'full' && quarter && !opts.node) {
+      for (const b of mesh.solids) {
+        const xa = b[0]! * mx * scale;
+        const xb = b[3]! * mx * scale;
+        const za = b[2]! * scale;
+        const zb = b[5]! * scale;
+        const x0 = xa * cos + za * sin;
+        const x1 = xb * cos + zb * sin;
+        const z0 = -xa * sin + za * cos;
+        const z1 = -xb * sin + zb * cos;
+        this.pushSolid(
+          at[0] + Math.min(x0, x1),
+          at[1] + b[1]! * scaleY,
+          at[2] + Math.min(z0, z1),
+          at[0] + Math.max(x0, x1),
+          at[1] + b[4]! * scaleY,
+          at[2] + Math.max(z0, z1),
+          1,
+          COVER_NONE,
+        );
+      }
+    }
+    return this;
+  }
+
+  /**
+   * The usual shape of a view's build function: append the crafted model when there is one,
+   * otherwise build the procedural model it replaces (classic mode, pack not loaded, file missing).
+   */
+  assetOr(mesh: MeshAsset | null, opts: AssetOptions, fallback: () => void): this {
+    if (mesh) this.asset(mesh, opts);
+    else fallback();
     return this;
   }
 
@@ -662,8 +981,15 @@ export class GeoBuilder {
       g.setAttribute('occlusion', new BufferAttribute(occ, 1));
       g.setAttribute('surfaceId', new BufferAttribute(new Float32Array(this.sid), 1));
     }
+    if (this.det) {
+      // Experiment 6.1: geometry added after the last asset has no pattern either.
+      const det = new Float32Array(this.sid.length);
+      det.set(this.det);
+      g.setAttribute('detail', new BufferAttribute(drop ? compact(det, 1, drop, (g.getAttribute('position') as BufferAttribute).count / 3) : det, 1));
+    }
     g.computeBoundingSphere();
     g.computeBoundingBox();
+    g.userData['lodVaries'] = this.lodVaries;
     return g;
   }
 

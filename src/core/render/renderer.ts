@@ -5,9 +5,12 @@
 import {
   ACESFilmicToneMapping,
   Group,
+  NoColorSpace,
   PCFSoftShadowMap,
+  RepeatWrapping,
   Scene,
   SRGBColorSpace,
+  TextureLoader,
   Vector2,
   Vector3,
   WebGLRenderer,
@@ -22,13 +25,17 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import type { ClientWorld } from '../client/clientWorld';
 import type { Quality } from '../client/settings';
 import { IsoCamera } from './camera';
+import { AssetStore, assetUrls } from './assets';
 import { ChunkManager } from './chunks';
+import { chunkLod, nextLods } from './lod';
 import { HEIGHT_STEP } from './constants';
 import { GradeOutputPass } from './gradePass';
 import { Highlight } from './highlight';
 import { InstancePools } from './instances';
 import { Lighting } from './lighting';
-import { createCityMaterial, createSharedUniforms, type CityMaterialOptions, type SharedUniforms } from './materials';
+import { setAssetExperiments } from './geo';
+import { createCityMaterial, createSharedUniforms, setCityDetail, type CityMaterialOptions, type SharedUniforms } from './materials';
+import detailUrl from './textures/detail.png?url';
 import { OutlinePass } from './outlines';
 import { OverlayManager } from './overlays';
 import { Particles } from './particles';
@@ -60,6 +67,9 @@ export interface FrameStats {
 
 export type FrameCallback = (dt: number, time: number) => void;
 
+/** Built pieces of the shared construction-site kit (tools/blender/assets/core/site.py). */
+const SITE_FILES = import.meta.glob('./models/site_*.glb', { query: '?gz', import: 'default', eager: true });
+
 export class RenderCore {
   readonly scene = new Scene();
   readonly camera = new IsoCamera();
@@ -67,6 +77,8 @@ export class RenderCore {
   readonly chunks: ChunkManager;
   readonly pools: InstancePools;
   readonly structures: StructureViews;
+  /** Crafted model assets (docs/BLENDER_ASSETS_PLAN.md); `assets.get(name)` is null in classic mode. */
+  readonly assets = new AssetStore();
   readonly overlays: OverlayManager;
   readonly particles = new Particles();
   readonly highlight: Highlight;
@@ -88,6 +100,8 @@ export class RenderCore {
   outlinesEnabled = true;
   /** Tilt-shift blur experiment (not on `low`). */
   tiltShiftEnabled = false;
+  detailTextureEnabled = false;
+  smoothBevelsEnabled = false;
   /** Colour-grading LUT experiment. */
   lutEnabled = false;
   underground = false;
@@ -133,8 +147,16 @@ export class RenderCore {
     this.plan = planPostFx(this.postFxOptions());
     this.cityMaterial = this.makeMaterial();
     const shadows = (): boolean => this.quality !== 'low';
-    this.chunks = new ChunkManager(world, this.cityMaterial, shadows);
+    this.chunks = new ChunkManager(world, this.cityMaterial, shadows, () => chunkLod(this.quality));
     this.pools = new InstancePools(this.cityMaterial, shadows);
+    this.pools.setLod(...nextLods(this.quality, this.camera.zoom, [1, 1]));
+    // The construction-site kit belongs to every family, so core registers it; any pool may show a site.
+    this.assets.register({ id: 'core.site', urls: assetUrls('core', SITE_FILES, (f) => f.startsWith('site_')), startup: true, pools: [''] });
+    // A pack arrived or the model set was switched: the same keys now build other models.
+    this.assets.onChange((change) => {
+      for (const prefix of change.pools) this.pools.invalidate(prefix);
+      for (const layer of change.layers) this.chunks.invalidate(layer);
+    });
     this.structures = new StructureViews(world, this.pools);
     this.overlays = new OverlayManager(world, this.uniforms);
     this.highlight = new Highlight(world);
@@ -245,6 +267,39 @@ export class RenderCore {
     this.lighting.cycle = on;
   }
 
+  /**
+   * Experiment 6.1 of docs/BLENDER_ASSETS_PLAN.md, off by default: a small greyscale detail
+   * texture (masonry courses, roof tiles, ground grain) multiplied onto the vertex colour of
+   * crafted models. The texture is fetched the first time the switch is turned on.
+   */
+  setDetailTexture(on: boolean): void {
+    if (on === this.detailTextureEnabled) return;
+    this.detailTextureEnabled = on;
+    if (on && !this.uniforms.uDetail.value) {
+      const texture = new TextureLoader().load(detailUrl);
+      texture.wrapS = texture.wrapT = RepeatWrapping;
+      texture.colorSpace = NoColorSpace;
+      texture.anisotropy = 4;
+      this.uniforms.uDetail.value = texture;
+    }
+    setAssetExperiments({ detail: on });
+    setCityDetail(on);
+    // Every model is rebuilt: with the switch on its faces carry the pattern they show.
+    this.pools.invalidate('');
+    this.chunks.invalidate();
+  }
+
+  /**
+   * Experiment 6.2, off by default: smooth normals across the bevelled edges of the near hero
+   * models (arcologies, stadium, airport), so the edges catch the sun as thin highlights.
+   */
+  setSmoothBevels(on: boolean): void {
+    if (on === this.smoothBevelsEnabled) return;
+    this.smoothBevelsEnabled = on;
+    setAssetExperiments({ smoothBevels: on });
+    this.pools.invalidate('');
+  }
+
   /** The post-processing plan in force (read-only; tests and screenshot scripts check the passes). */
   get postFx(): Readonly<PostFxPlan> {
     return this.plan;
@@ -259,8 +314,16 @@ export class RenderCore {
     this.applyPostFx();
     this.chunks.refreshShadows();
     this.pools.refreshShadows();
+    this.pools.setLod(...nextLods(q, this.camera.zoom, this.pools.lod));
+    // Chunk layers bake their level of detail into the geometry: rebuild them when it changes.
+    const lod = chunkLod(q);
+    if (lod !== this.chunkLodInForce) {
+      this.chunkLodInForce = lod;
+      for (const layer of this.assets.layers()) this.chunks.invalidate(layer);
+    }
     for (const fn of this.qualityListeners) fn(q);
   }
+  private chunkLodInForce = chunkLod(this.quality);
   private qualityListeners: Array<(q: Quality) => void> = [];
   /** Subscribes to quality changes (slices lower their instance detail on `low`). */
   onQuality(fn: (q: Quality) => void): void {
@@ -519,6 +582,7 @@ export class RenderCore {
     const cam = this.camera;
     cam.target.y += (this.heightAt(cam.target.x, cam.target.z) - cam.target.y) * Math.min(1, dt * 6);
     cam.update(dt);
+    this.pools.setLod(...nextLods(this.quality, cam.zoom, this.pools.lod));
     this.focus.copy(cam.target);
     this.lighting.update(dt, this.simRate, this.focus, cam.viewRadius, cam);
     for (const fn of [...this.frameCallbacks]) fn(dt, this.time);

@@ -1,4 +1,5 @@
 import type { ClientCore } from '@core/client';
+import { portraitUrl } from '@core/render';
 import { CoreCommands, CoreEvents, type InspectResult } from '@core/sim';
 import { clear, h } from '@core/ui';
 import { QUERY_WINDOW } from './contracts';
@@ -12,6 +13,7 @@ const CSS = `
 .iso-query-sub { margin: 0 0 8px; }
 .iso-query-table td:first-child { color: var(--iso-dim); width: 42%; }
 .iso-query-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.iso-query-portrait { float: right; width: 96px; height: 96px; margin: 0 0 6px 10px; border-radius: 6px; border: 1px solid var(--iso-line, rgba(255,255,255,0.14)); }
 `;
 
 /** Registers the client part (rendering, tools, windows) of the query slice. */
@@ -30,6 +32,10 @@ export function registerClient(client: ClientCore): void {
       body.append(h('p', { class: 'iso-muted' }, 'Pick the Inspect tool (I) and click any tile.'));
       return;
     }
+    // Experiment 6.3 (off by default): the Blender portrait of the landmark on this tile.
+    const structure = client.settings.get('portraits') && tile >= 0 ? client.world.structureAt(tile) : undefined;
+    const portrait = structure ? portraitUrl(structure.key) : null;
+    if (portrait) body.append(h('img', { class: 'iso-query-portrait', src: portrait, alt: '' }));
     body.append(h('div', { class: 'iso-query-title' }, result.title));
     if (result.subtitle) body.append(h('p', { class: 'iso-muted iso-query-sub' }, result.subtitle));
     for (const group of groupRows(result.rows)) {

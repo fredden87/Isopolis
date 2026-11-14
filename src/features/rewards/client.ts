@@ -1,6 +1,6 @@
 import type { ClientCore } from '@core/client';
 import { S_BURNING, S_DISABLED, type Structure } from '@core/grid';
-import type { Emitter } from '@core/render';
+import { anchoredEffects, assetUrls, type Emitter } from '@core/render';
 import { REWARD_STRUCTURES } from './config';
 import { REWARD_DEFS } from './contracts';
 import { REWARD_EFFECTS, REWARD_MODELS } from './render/models';
@@ -25,8 +25,10 @@ function registerEffects(client: ClientCore): void {
   };
   const attach = (s: Structure): void => {
     drop(s.id);
-    const list = REWARD_EFFECTS[s.key];
-    if (!list || s.state & (S_DISABLED | S_BURNING)) return;
+    const table = REWARD_EFFECTS[s.key];
+    if (!table || s.state & (S_DISABLED | S_BURNING)) return;
+    // A crafted model carries the positions of its chimney and jets as anchors.
+    const list = anchoredEffects(table, render.assets.get(rewardAsset(s.key)));
     const base = render.structures.baseY(s);
     const cx = s.x + s.w / 2;
     const cz = s.y + s.h / 2;
@@ -35,9 +37,13 @@ function registerEffects(client: ClientCore): void {
       list.map((fx) => render.particles.addEmitter({ x: cx + fx.x, y: base + fx.y, z: cz + fx.z, kind: fx.kind, rate: fx.rate, radius: fx.radius })),
     );
   };
-  world.onReset(() => {
+  const rebuild = (): void => {
     for (const id of [...live.keys()]) drop(id);
     for (const s of world.structures.values()) attach(s);
+  };
+  world.onReset(rebuild);
+  render.assets.onChange((change) => {
+    if (change.pools.some((p) => 'rewards.'.startsWith(p))) rebuild();
   });
   world.onStructures((patch) => {
     for (const id of patch.del) drop(id);
@@ -46,13 +52,24 @@ function registerEffects(client: ClientCore): void {
   });
 }
 
+/** Built models of this slice (tools/blender/assets/rewards), by file. */
+const MODEL_FILES = import.meta.glob('./render/models/*.glb', { query: '?gz', import: 'default', eager: true });
+
+/** Name of the crafted model of a reward building: `rewards/<name>`. */
+function rewardAsset(key: string): string {
+  return `rewards/${key.slice('rewards.'.length)}`;
+}
+
 /** Registers the client part (rendering, tools, windows) of the rewards slice. */
 export function registerClient(client: ClientCore): void {
   const { render, ui, world } = client;
   world.defs.define(REWARD_STRUCTURES);
+  // Crafted models (`rewards/<name>`), loaded in the background: rewards come late in a city's life.
+  render.assets.register({ id: 'rewards', urls: assetUrls('rewards', MODEL_FILES), pools: ['rewards.'] });
   render.structures.register('rewards.', (s) => {
     const build = REWARD_MODELS[s.key];
-    return build ? { key: s.key, build } : null;
+    if (!build) return null;
+    return { key: s.key, hero: true, build: (g) => g.assetOr(render.assets.get(rewardAsset(s.key)), { lit: 0.7, seed: 3 }, () => build(g)) };
   });
   registerEffects(client);
   ui.toolbar.addGroup(LANDMARKS_GROUP);

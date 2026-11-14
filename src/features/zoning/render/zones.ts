@@ -1,11 +1,12 @@
 /** Zone buildings on screen, empty-zone tint and borders, industrial smoke and the zones / density overlays. */
 import type { ClientCore, ClientWorld } from '@core/client';
 import type { Structure } from '@core/grid';
-import { RAMPS, ramp, shade, type ChunkContext, type Emitter, type GeoBuilder, type V3 } from '@core/render';
+import { RAMPS, assetUrls, buildSite, ramp, shade, type ChunkContext, type Emitter, type GeoBuilder, type V3 } from '@core/render';
 import { hash3 } from '@core/tick';
 import { ZONING_LAYERS, zoneIsDense } from '../contracts';
 import { ZONE_COLORS, ZONE_LABELS, classOfKey } from '../config';
 import { buildModel, chimneyTops, modelKey, specOf } from './buildings';
+import { isStartupModel } from './packs';
 
 /** Quarter turns of a zone building model: stable per lot, for variety. */
 export function rotationOf(s: Structure): number {
@@ -44,14 +45,23 @@ function emptyZone(world: ClientWorld, zone: Uint8Array, i: number): number {
   return surf <= 2 ? z : 0;
 }
 
+/** Built models of this slice (tools/blender/assets/zoning), by file. */
+const MODEL_FILES = import.meta.glob('./models/*.glb', { query: '?gz', import: 'default', eager: true });
+
 export function registerZoneRendering(client: ClientCore): void {
   const { render, world } = client;
 
   // ------------------------------------------------------------------ buildings
+  // Crafted models: the one-tile stages and the lot dressing are needed by a young city and load
+  // before the first frame; the larger stages follow in the background.
+  render.assets.register({ id: 'zoning.start', urls: assetUrls('zoning', MODEL_FILES, isStartupModel), startup: true, pools: ['zb:'] });
+  render.assets.register({ id: 'zoning.tall', urls: assetUrls('zoning', MODEL_FILES, (f) => !isStartupModel(f)), pools: ['zb:'] });
+  const assets = (name: string) => render.assets.get(name);
+  const site = (g: GeoBuilder, w: number, d: number, height: number, seed: number): boolean => buildSite(g, render.assets, w, d, { height, seed });
   render.structures.register('zoning.', (s) => {
     const spec = specOf(s);
     if (!spec) return null;
-    return { key: modelKey(spec), rotation: rotationOf(s), castShadow: true, build: (g) => buildModel(g, spec) };
+    return { key: modelKey(spec), rotation: rotationOf(s), castShadow: true, build: (g) => buildModel(g, spec, null, assets, site) };
   });
 
   // ------------------------------------------------------------------ empty zones
@@ -164,7 +174,7 @@ export function registerZoneRendering(client: ClientCore): void {
     const key = modelKey(spec);
     let tops = topsByKey.get(key);
     if (!tops) {
-      tops = chimneyTops(spec);
+      tops = chimneyTops(spec, assets);
       topsByKey.set(key, tops);
     }
     if (tops.length === 0 || count + tops.length > MAX_EMITTERS) return;
@@ -188,6 +198,12 @@ export function registerZoneRendering(client: ClientCore): void {
     emitters.set(s.id, list);
     count += list.length;
   };
+  // Crafted models carry their own chimney anchors: place the smoke again when the models change.
+  render.assets.onChange(() => {
+    topsByKey.clear();
+    for (const id of [...emitters.keys()]) removeSmoke(id);
+    for (const s of world.structures.values()) if (classOfKey(s.key) === 'i') addSmoke(s);
+  });
   world.onStructures((p) => {
     for (const id of p.del) removeSmoke(id);
     for (const s of p.add) if (classOfKey(s.key) === 'i') addSmoke(s);
