@@ -23,6 +23,8 @@ interface Player {
   /** This simulation's month digests, by tick. */
   hashes: Map<number, string>;
   resynced: string[];
+  /** The rejoin token the relay gave this player. */
+  token?: string;
 }
 
 interface Room {
@@ -106,7 +108,7 @@ async function host(r: RelayServer, name = 'Mira'): Promise<{ player: Player; ro
   return { player, room };
 }
 
-async function join(r: RelayServer, room: Room, name: string, playerId?: number, spy?: (conn: LocalConnection, msg: ToSim) => void): Promise<Player> {
+async function join(r: RelayServer, room: Room, name: string, playerId?: number, spy?: (conn: LocalConnection, msg: ToSim) => void, token?: string): Promise<Player> {
   const conn = localConnection(SIM_SLICES, { seed: 777 });
   if (spy) {
     const post = conn.post.bind(conn);
@@ -116,9 +118,11 @@ async function join(r: RelayServer, room: Room, name: string, playerId?: number,
     };
   }
   const transport = await WebSocketTransport.connect(r.url);
-  const session = new RelaySession(transport, { name, room: room.id, password: room.password, playerId });
+  const remembered: { token?: string } = {};
+  const session = new RelaySession(transport, { name, room: room.id, password: room.password, playerId, token, remember: (_id, t) => (remembered.token = t) });
   const client = new SimClient(conn, { session });
   const player: Player = { name, conn, client, session, transport, hashes: new Map(), resynced: [] };
+  Object.defineProperty(player, 'token', { get: () => remembered.token });
   record(player);
   watch(player);
   session.start();
@@ -282,7 +286,7 @@ describe('self-hosted relay with real game clients', () => {
     expect(replayed).toBe(expected);
     expect(p.session.isClock).toBe(true);
     // Ola comes back as herself.
-    const back = await join(r, room, 'Ola', 1);
+    const back = await join(r, room, 'Ola', 1, undefined, g.token);
     expect(back.session.player).toBe(1);
     await settled([p, back]);
     expect(back.conn.sim.hash()).toBe(p.conn.sim.hash());

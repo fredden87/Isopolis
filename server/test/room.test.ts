@@ -38,7 +38,7 @@ function snapshot(tick: number, frame: number, opts: { speed?: number; founded?:
   };
 }
 
-const hello = (name: string, playerId?: number): NetMessage => ({ t: 'hello', name, protocol: PROTOCOL_VERSION, build: 'test', playerId, ping: 0 });
+const hello = (name: string, playerId?: number, token?: string): NetMessage => ({ t: 'hello', name, protocol: PROTOCOL_VERSION, build: 'test', playerId, token, ping: 0 });
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -205,6 +205,7 @@ describe('relay room', () => {
     room.receive(g, intent(1, 'transport.build', { kind: 'road', tiles: [1, 2, 3] }));
     room.receive(host, intent(2, 'core.setSpeed', { speed: 0 }));
     const sent = g.frames();
+    const olaToken = g.of('welcome')[0]!.token;
     const stored = room.snapshot!;
     room.detach(g);
     room.detach(host);
@@ -233,10 +234,54 @@ describe('relay room', () => {
     expect(back.clockPlayer).toBe(2);
     const ola = new FakeConn();
     back.attach(ola, false);
-    back.receive(ola, hello('Ola', 1));
+    back.receive(ola, hello('Ola', 1, olaToken));
     const req = p.of('snapshotReq').at(-1)!;
     back.receive(p, { t: 'snapshot', id: req.id, snapshot: snapshot(160, back.sequencer.frameSeq) });
     expect(ola.of('welcome')[0]!.playerId).toBe(1);
+  });
+
+  it('refuses local and host commands, oversized payloads, and votes outside a vote room', () => {
+    const { room, host } = hosted();
+    const g = join(room, host, 'Ola');
+    room.receive(g, intent(1, 'core.load', {}));
+    room.receive(g, intent(2, 'core.debugDesync', { funds: 1 }));
+    room.receive(g, intent(3, 'transport.build', { tiles: 'x'.repeat(600 * 1024) }));
+    // Even the host's own intents: a host command goes through hold and replace.
+    room.receive(host, intent(9, 'core.newGame', {}));
+    expect(g.of('rejected').map((r) => [r.seq, r.error])).toEqual([
+      [1, 'Only the host can do that'],
+      [2, 'Only the host can do that'],
+      [3, 'That command is too large'],
+    ]);
+    expect(host.of('rejected').map((r) => r.seq)).toEqual([9]);
+    const before = room.sequencer.frameSeq;
+    room.receive(g, { t: 'vote', player: 1, speed: 4 });
+    room.receive(host, { t: 'vote', player: 0, speed: 4 });
+    expect(room.sequencer.frameSeq).toBe(before);
+  });
+
+  it('gives a player id back only with its token, and ignores a second hello', () => {
+    const { room, host } = hosted();
+    const g = join(room, host, 'Ola');
+    const token = g.of('welcome')[0]!.token;
+    expect(token).toMatch(/^[0-9a-f]{24}$/);
+    room.receive(g, hello('Ola again'));
+    expect(g.of('welcome')).toHaveLength(1);
+    expect(room.roster).toHaveLength(2);
+    room.detach(g);
+    const thief = new FakeConn();
+    room.attach(thief, false);
+    room.receive(thief, hello('Thief', 1, 'guess'));
+    const req0 = host.of('snapshotReq').at(-1)!;
+    room.receive(host, { t: 'snapshot', id: req0.id, snapshot: snapshot(100, room.sequencer.frameSeq) });
+    expect(thief.of('welcome')[0]!.playerId).toBe(2);
+    const back = new FakeConn();
+    room.attach(back, false);
+    room.receive(back, hello('Ola', 1, token));
+    const req = host.of('snapshotReq').at(-1)!;
+    room.receive(host, { t: 'snapshot', id: req.id, snapshot: snapshot(100, room.sequencer.frameSeq) });
+    expect(back.of('welcome')[0]).toMatchObject({ playerId: 1, token });
+    expect(room.toSaved().tokens).toEqual(expect.arrayContaining([[1, token]]));
   });
 
   it('refuses another build, a full room, and a hello before the city', () => {

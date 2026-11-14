@@ -122,7 +122,7 @@ WebSocket.
 ## Backups
 
 Everything the relay keeps is in `DATA_DIR/rooms/<roomId>.json`: the latest snapshot of the city,
-the commands since, the players' names, colours and roles, the room options, the password verifier
+the commands since, the players' names, colours, roles and rejoin tokens, the room options, the password verifier
 and timestamps. Files are written atomically (a temporary file, then a rename), so copying the
 folder at any time gives consistent files; a busy room is written at most every 2 seconds. Back the
 folder up like any other data (`rsync`, `restic`, a volume snapshot). To restore, stop the relay,

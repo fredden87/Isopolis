@@ -16,12 +16,14 @@
  * The room is transport-free (tests drive it directly); `server.ts` connects it to WebSockets,
  * `store.ts` persists it.
  */
+import { randomBytes } from 'node:crypto';
 import { CoreCommands } from '../../src/core/sim/contracts';
 import { DEFAULT_ROOM_OPTIONS, PROTOCOL_VERSION, type Intent, type NetMessage, type NetSnapshot, type RelayClockState, type Role, type RosterEntry, type RoomOptions } from '../../src/core/net/protocol';
 import { inputDelayFor, MAX_PLAYERS, PLAYER_COLORS, RELAY_MAX_TICK_STEP, RELAY_SNAPSHOT_TICKS, refusal, snapshotReport, SPEED_COMMAND } from '../../src/core/net/rules';
 import { Sequencer, type FollowerReport } from '../../src/core/net/sequencer';
 import { SPEEDS } from '../../src/core/tick/clock';
 import type { FrameMsg } from '../../src/core/worker/protocol';
+import { commandNet } from './commands';
 
 /** A connection of one player to the room, as the room sees it. */
 export interface RoomConn {
@@ -54,6 +56,8 @@ export interface SavedRoom {
   snapshotAt: number;
   /** Every frame after the snapshot's, in order. */
   frames: FrameMsg[];
+  /** Rejoin secret per player id (as HostSession's): only its holder comes back as that player. */
+  tokens?: Array<[number, string]>;
 }
 
 interface Member {
@@ -85,6 +89,8 @@ const SNAPSHOT_TIMEOUT_MS = 20000;
 /** Yearly snapshots are asked for at most this often (at Warp a year passes in a second). */
 const YEARLY_MIN_MS = 10000;
 const CHAT_MAX = 240;
+/** Largest intent payload accepted, in JSON characters (as HostSession). */
+const PAYLOAD_MAX = 512 * 1024;
 
 function cleanName(name: unknown, fallback: string): string {
   let n = '';
@@ -125,6 +131,7 @@ export class Room {
   private yearlyAt = -Infinity;
   private hostHold: Member | null = null;
   private votes = new Map<number, number>();
+  private tokens = new Map<number, string>();
 
   private constructor(
     saved: SavedRoom,
@@ -139,6 +146,7 @@ export class Room {
     this.options = { ...DEFAULT_ROOM_OPTIONS, ...saved.options };
     this.snapshot = saved.snapshot;
     this.snapshotAt = saved.snapshotAt;
+    for (const [id, token] of saved.tokens ?? []) if (typeof id === 'number' && typeof token === 'string') this.tokens.set(id, token);
     this.sequencer = new Sequencer({
       emit: (frame) => this.emitFrame(frame),
       now: () => this.deps.now(),
@@ -171,6 +179,7 @@ export class Room {
       snapshot: this.snapshot,
       snapshotAt: this.snapshotAt,
       frames: this.log.map((e) => e.frame),
+      tokens: [...this.tokens],
     };
   }
 
@@ -282,7 +291,7 @@ export class Room {
         break;
       }
       case 'vote':
-        if (entry.role !== 'viewer') this.vote(entry.id, Number(msg.speed));
+        if (this.options.speed === 'vote' && entry.role !== 'viewer') this.vote(entry.id, Number(msg.speed));
         break;
       case 'hold':
         if (entry.role === 'host') this.hold(m);
@@ -332,7 +341,8 @@ export class Room {
       this.roster.push(entry);
     } else {
       // A player who comes back gets their id (colour, undo slot, role) while it is offline.
-      if (wanted !== null) entry = this.roster.find((r) => r.id === wanted && !r.online);
+      // Coming back needs the token that player got with their welcome.
+      if (wanted !== null && typeof hello.token === 'string' && this.tokens.get(wanted) === hello.token) entry = this.roster.find((r) => r.id === wanted && !r.online);
       if (!entry) {
         if (this.roster.filter((r) => r.online).length >= MAX_PLAYERS) {
           this.refuse(m, 'full', `The room is full (${MAX_PLAYERS} players).`);
@@ -348,13 +358,15 @@ export class Room {
     entry.online = true;
     m.player = entry.id;
     const player = entry.id;
+    let token = this.tokens.get(player);
+    if (!token) this.tokens.set(player, (token = randomBytes(12).toString('hex')));
     // Names in notices come from the simulation (deterministic): tell every simulation the name.
     this.sequencer.submit({ player: 0, seq: 0, name: 'core.setPlayer', payload: { id: entry.id, name: entry.name } });
     const ping = num(hello.ping) ?? 0;
     const welcome = (snapshot: NetSnapshot): void => {
       if (this.members.get(m.conn.id) !== m) return;
       const frame = snapshotReport(snapshot).frame;
-      m.conn.send({ t: 'welcome', playerId: player, roster: this.roster, options: this.options, snapshot, frame, inputDelay: this.sequencer.inputDelay, ping });
+      m.conn.send({ t: 'welcome', playerId: player, token, roster: this.roster, options: this.options, snapshot, frame, inputDelay: this.sequencer.inputDelay, ping });
       // Frames after the snapshot follow, then the live stream.
       for (const f of this.framesAfter(frame)) m.conn.send({ t: 'frame', frame: f });
       m.live = true;
@@ -376,6 +388,16 @@ export class Room {
     const name = String(intent?.name ?? '');
     const seq = Number(intent?.seq);
     if (!name || !Number.isFinite(seq)) return;
+    // Only commands every simulation runs at a tick: a host command (new game, load) goes through
+    // hold / replace, a local one never leaves its player's simulation.
+    if (commandNet(name) !== 'replicated') {
+      m.conn.send({ t: 'rejected', seq, error: 'Only the host can do that' });
+      return;
+    }
+    if (JSON.stringify(intent.payload ?? null).length > PAYLOAD_MAX) {
+      m.conn.send({ t: 'rejected', seq, error: 'That command is too large' });
+      return;
+    }
     if (name === SPEED_COMMAND && this.options.speed === 'vote' && entry.role !== 'viewer') {
       this.vote(entry.id, Number((intent.payload as { speed?: unknown } | null)?.speed));
       m.conn.send({ t: 'rejected', seq, error: 'Your vote for the speed was counted' });
