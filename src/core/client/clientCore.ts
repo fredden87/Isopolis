@@ -18,7 +18,7 @@ import { brushTool, dragTool, pointTool, structureTool, type BrushToolOptions, t
 import type { PointerInfo, Tool } from '../ui/tools';
 import type { SimConnection } from '../worker/protocol';
 import type { ClientWorld } from './clientWorld';
-import { Settings, type Quality } from './settings';
+import { Settings, type Models, type Quality } from './settings';
 import { SimClient } from './simClient';
 
 export interface RunOptions {
@@ -235,11 +235,14 @@ export class ClientCore {
       render.setOutlines(settings.get('outlines'));
       render.setTiltShift(settings.get('tiltShift'));
       render.setLut(settings.get('lut'));
+      render.setDetailTexture(settings.get('detailTexture'));
+      render.setSmoothBevels(settings.get('smoothBevels'));
       render.setDayNight(settings.get('dayNight'));
+      render.assets.setMode(settings.get('models') === 'classic' ? 'classic' : 'crafted');
       this.audio.enabled = settings.get('sound');
     };
     applyQuality();
-    for (const key of ['quality', 'bloom', 'ao', 'outlines', 'tiltShift', 'lut', 'dayNight', 'sound']) settings.on(key, applyQuality);
+    for (const key of ['quality', 'models', 'bloom', 'ao', 'outlines', 'tiltShift', 'lut', 'detailTexture', 'smoothBevels', 'dayNight', 'sound']) settings.on(key, applyQuality);
 
     // Simulation state -> renderer pacing.
     sim.onState((s) => {
@@ -502,12 +505,25 @@ export class ClientCore {
         action: () => settings.set('quality', q),
       });
     });
+    (['crafted', 'classic'] as Models[]).forEach((m, k) => {
+      ui.menu.add('options', {
+        id: `models-${m}`,
+        label: m === 'crafted' ? 'Models: Crafted' : 'Models: Classic',
+        order: 45 + k,
+        separator: k === 0,
+        checked: () => settings.get('models') === m,
+        action: () => settings.set('models', m),
+      });
+    });
     toggle('dayNight', 'Day / night cycle', 50, true);
     toggle('bloom', 'Bloom on night lights', 51);
     toggle('ao', 'Ambient occlusion', 52);
     toggle('outlines', 'Building outlines', 53);
     toggle('tiltShift', 'Tilt-shift blur (experimental)', 54);
     toggle('lut', 'Film colour grade (experimental)', 55);
+    toggle('detailTexture', 'Detail texture on crafted models (experimental)', 56);
+    toggle('smoothBevels', 'Smooth bevelled edges (experimental)', 57);
+    toggle('portraits', 'Building portraits (experimental)', 58);
     toggle('smoothZoom', 'Smooth zoom', 60, true);
     toggle('edgeScroll', 'Edge scrolling', 61);
   }

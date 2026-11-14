@@ -1,11 +1,15 @@
 /** Player options, persisted in localStorage. Slices may define their own keys. */
 export type Quality = 'low' | 'medium' | 'high';
+/** Which models are drawn: the Blender-built ones or the procedural ones they replace. */
+export type Models = 'crafted' | 'classic';
 
 export interface CoreSettings {
   autoBudget: boolean;
   autosave: boolean;
   sound: boolean;
   quality: Quality;
+  /** Crafted (Blender-built) or classic (procedural) models. */
+  models: Models;
   dayNight: boolean;
   bloom: boolean;
   /** Screen-space ambient occlusion (`medium` and `high`). */
@@ -16,6 +20,12 @@ export interface CoreSettings {
   tiltShift: boolean;
   /** Experiment: film-like colour-grading lookup table. */
   lut: boolean;
+  /** Experiment (crafted models): detail texture multiplied onto walls, roofs and paving. */
+  detailTexture: boolean;
+  /** Experiment (crafted models): smooth normals on the bevelled edges of hero models. */
+  smoothBevels: boolean;
+  /** Experiment (crafted models): building portraits rendered in Blender in the query window. */
+  portraits: boolean;
   edgeScroll: boolean;
   smoothZoom: boolean;
 }
@@ -25,12 +35,16 @@ const DEFAULTS: CoreSettings = {
   autosave: true,
   sound: true,
   quality: 'medium',
+  models: 'crafted',
   dayNight: true,
   bloom: true,
   ao: true,
   outlines: true,
   tiltShift: false,
   lut: false,
+  detailTexture: false,
+  smoothBevels: false,
+  portraits: false,
   edgeScroll: false,
   smoothZoom: false,
 };

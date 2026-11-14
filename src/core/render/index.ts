@@ -1,5 +1,28 @@
 export * from './constants';
 export * from './geo';
+export {
+  ASSET_FORMAT,
+  AssetStore,
+  KNOWN_SLOTS,
+  anchorPoints,
+  anchoredEffects,
+  assetTriangles,
+  assetUrls,
+  decodeAsset,
+  inflateModel,
+  paletteColour,
+  paletteGroups,
+  parseRole,
+  type AssetChange,
+  type AssetPack,
+  type MeshAsset,
+  type MeshPrimitive,
+  type ModelSet,
+  type RoleSpec,
+} from './assets';
+export * from './lod';
+export * from './siteKit';
+export * from './assetBudgets';
 export * from './palette';
 export * from './materials';
 export * from './camera';
@@ -16,3 +39,4 @@ export * from './gradePass';
 export * from './tiltShift';
 export * from './highlight';
 export * from './renderer';
+export * from './portraits';

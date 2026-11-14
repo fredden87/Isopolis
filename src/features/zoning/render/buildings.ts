@@ -3,11 +3,11 @@
  * and era, plus construction sites and an abandoned look. Model space: footprint centred on
  * the origin, ground at Y = 0, one unit per tile.
  */
-import { GeoBuilder, MATERIAL, NATURE, ZONES, mixColor, shade, type V3 } from '@core/render';
+import { GeoBuilder, MATERIAL, NATURE, ZONES, mixColor, shade, type MeshAsset, type V3 } from '@core/render';
 import type { Structure } from '@core/grid';
 import { S_ABANDONED, S_CONSTRUCTING } from '@core/grid';
 import { MAX_STAGE, STAGE_FOOTPRINT, classOfKey, unpackVariant } from '../config';
-import { styleOf, type BuildingSpec, type Style } from './palette';
+import { specSeed, styleOf, type BuildingSpec, type Style } from './palette';
 import {
   FLOOR,
   GROUND,
@@ -56,8 +56,49 @@ export function modelKey(s: BuildingSpec): string {
   return `zb:${s.cls}${s.stage}:${s.size}:${s.shape}:${s.tier}:${s.era}:${s.mode}`;
 }
 
-/** Builds the model; chimney tops (model space) are appended to `tops` when given. */
-export function buildModel(g: GeoBuilder, spec: BuildingSpec, tops: V3[] | null = null): void {
+/** Looks up a crafted model by name; null means "build the procedural model". */
+export type AssetLookup = (name: string) => MeshAsset | null;
+/** Builds the shared crafted construction site (core `buildSite`); false = not available. */
+export type SiteBuilder = (g: GeoBuilder, w: number, d: number, height: number, seed: number) => boolean;
+
+/** Name of the crafted model of one building: class, stage, shape and era change the mesh. */
+export function assetName(cls: string, stage: number, shape: number, era: number): string {
+  return `zoning/${cls}${stage}_${shape & 3}_${Math.max(0, Math.min(2, era))}`;
+}
+
+/** Name of the lot dressing of a building: class, tiles the building spans (1..3) and wealth tier. */
+export function lotName(cls: string, span: number, tier: number): string {
+  return `zoning/lot_${cls}_${Math.max(1, Math.min(3, span))}_${Math.max(0, Math.min(2, tier))}`;
+}
+
+/** The slot colours a crafted zone building is painted with: the fields of its style. */
+export function styleSlots(st: Style): Record<string, number> {
+  return { wall: st.wall, wall2: st.wall2, roof: st.roof, flat: st.flat, trim: st.trim, accent: st.accent, win: st.win, glow: st.glow, lot: st.lot, sign: st.sign };
+}
+
+/** The abandoned look of palette roles (frames, steps, rooftop kit): grimed like the walls. */
+function grimed(hex: number): number {
+  return shade(mixColor(hex, ZONES.grime, 0.55), 0.7);
+}
+
+/** The crafted asset assembly of a building, set by buildModel for the duration of one build. */
+let lookup: AssetLookup | null = null;
+
+/**
+ * Builds the model; chimney tops (model space) are appended to `tops` when given. With `assets`
+ * every building whose crafted model is available is drawn from it, the others procedurally.
+ */
+export function buildModel(g: GeoBuilder, spec: BuildingSpec, tops: V3[] | null = null, assets: AssetLookup | null = null, site: SiteBuilder | null = null): void {
+  if (spec.mode === 'build' && site?.(g, spec.size, spec.size, STAGE_HEIGHT[spec.stage] ?? 0.4, specSeed(spec))) return;
+  lookup = assets;
+  try {
+    assemble(g, spec, tops);
+  } finally {
+    lookup = null;
+  }
+}
+
+function assemble(g: GeoBuilder, spec: BuildingSpec, tops: V3[] | null): void {
   if (spec.mode === 'build') {
     construction(g, spec);
     return;
@@ -94,11 +135,41 @@ export function buildModel(g: GeoBuilder, spec: BuildingSpec, tops: V3[] | null 
 }
 
 /** Model-space chimney tops of a spec (industrial smoke). */
-export function chimneyTops(spec: BuildingSpec): V3[] {
+export function chimneyTops(spec: BuildingSpec, assets: AssetLookup | null = null): V3[] {
   const tops: V3[] = [];
   if (spec.cls !== 'i' || spec.mode !== 'ok') return tops;
-  buildModel(new GeoBuilder(), spec, tops);
+  buildModel(new GeoBuilder(), spec, tops, assets);
   return tops;
+}
+
+/** Stage whose model fills a block of `span` tiles for a building of `stage`. */
+function modelStage(stage: number, span: number): number {
+  if (span === 1) return stage <= 1 ? 1 : 2;
+  if (span === 2) return stage <= 3 ? 3 : 4;
+  return 5;
+}
+
+/** Draws one building from its crafted asset. Returns false when there is none (yet). */
+function crafted(g: GeoBuilder, st: Style, spec: BuildingSpec, stage: number, shape: number, ox: number, oz: number, span: number, tops: V3[] | null): boolean {
+  const asset = lookup?.(assetName(spec.cls, modelStage(stage, span), shape, st.era));
+  if (!asset) return false;
+  g.asset(asset, {
+    at: [ox, GROUND, oz],
+    slots: styleSlots(st),
+    lit: st.lit,
+    seed: st.seed + shape * 7 + Math.round((ox + oz * 3) * 10),
+    on: !st.aband,
+    recolor: st.aband ? grimed : undefined,
+  });
+  if (tops) for (const [x, y, z] of asset.anchors['smoke'] ?? []) tops.push([ox + x, GROUND + y, oz + z]);
+  // The lot dressing (garden, forecourt or yard by wealth tier) is its own model beside the
+  // building; abandoned lots stay bare apart from the procedural debris.
+  if (!st.aband) {
+    const dressing = lookup?.(lotName(spec.cls, span, st.tier));
+    if (dressing) g.asset(dressing, { at: [ox, GROUND, oz], slots: styleSlots(st), seed: st.seed });
+    else if (spec.cls === 'r' && span === 1 && stage <= 1) houseGarden(g, st, ox, oz);
+  }
+  return true;
 }
 
 function single(
@@ -113,6 +184,7 @@ function single(
   tops: V3[] | null,
 ): void {
   const cls = spec.cls;
+  if (crafted(g, st, spec, stage, shape, ox, oz, span, tops)) return;
   if (span === 1) {
     if (cls === 'r') (stage <= 1 ? house : townhouse)(g, st, ox, oz, shape);
     else if (cls === 'c') (stage <= 1 ? shop : shopRow)(g, st, ox, oz, shape);
@@ -168,6 +240,11 @@ function house(g: GeoBuilder, st: Style, ox: number, oz: number, shape: number):
     }
   }
   g.box(ox - 0.035, y, oz + 0.15 * s, 0.07, 0.13, 0.012, st.trim);
+  houseGarden(g, st, ox, oz);
+}
+
+/** The garden of a house by wealth tier: trees, a pool or a hedge. */
+function houseGarden(g: GeoBuilder, st: Style, ox: number, oz: number): void {
   if (st.aband) return;
   if (st.tier === 2) {
     tree(g, ox - 0.33, oz + 0.3, 1);

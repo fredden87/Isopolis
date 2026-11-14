@@ -6,7 +6,7 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { ClientCore, ClientWorld } from '@core/client';
 import type { Quality } from '@core/client';
 import { S_CONSTRUCTING } from '@core/grid';
-import { GLOW, GeoBuilder, MATERIAL, VEHICLES, shade, type InstancePool } from '@core/render';
+import { GLOW, GeoBuilder, MATERIAL, VEHICLES, assetUrls, shade, type AssetStore, type InstancePool } from '@core/render';
 import { hash01 } from '@core/tick';
 import { TRANSPORT_DEFS, TRANSPORT_LAYERS, TRANSPORT_TUNNEL_LAYER } from '../contracts';
 import { layerData } from '../rules';
@@ -18,6 +18,19 @@ const CAPS: Record<Quality, { cars: number; buses: number; trains: number }> = {
   medium: { cars: 150, buses: 2, trains: 6 },
   high: { cars: 320, buses: 3, trains: 12 },
 };
+
+/** Built models of this slice (tools/blender/assets/transport), by file. */
+const MODEL_FILES = import.meta.glob('./models/*.glb', { query: '?gz', import: 'default', eager: true });
+/** Number of crafted car bodies (saloon, van, pick-up). */
+const CAR_BODIES = 3;
+
+/** A vehicle's geometry: its crafted model when there is one, otherwise the procedural fallback. */
+function vehicleGeometry(assets: AssetStore, name: string, lod: 0 | 1, slots: Record<string, number>, fallback: () => ReturnType<GeoBuilder['build']>): ReturnType<GeoBuilder['build']> {
+  const asset = assets.get(name);
+  if (!asset) return fallback();
+  // Vehicles move over the terrain: no ground plane to bake against.
+  return new GeoBuilder({ ground: null, lod }).asset(asset, { slots }).build();
+}
 
 function carGeometry(color: number): ReturnType<GeoBuilder['build']> {
   const g = new GeoBuilder();
@@ -81,11 +94,16 @@ const UP = new Vector3(0, 1, 0);
 
 export function registerVehicles(client: ClientCore): void {
   const { render, world } = client;
+  // Crafted vehicles (`transport/car_<k>`, bus, trainCab, trainWagon) with the procedural ones as
+  // the fallback. One car body mesh serves every paint: the pool's colour fills its `body` slot.
+  render.assets.register({ id: 'transport.vehicles', urls: assetUrls('transport', MODEL_FILES, (f) => /^(car_|bus$|train)/.test(f)), startup: true, pools: ['transport.'] });
   const pools = {
-    cars: CAR_COLORS.map((c, k) => render.pools.get(`transport.car${k}`, () => carGeometry(c), { castShadow: false })),
-    bus: render.pools.get('transport.bus', busGeometry, { castShadow: false }),
-    cab: render.pools.get('transport.trainCab', () => trainGeometry(true), { castShadow: true }),
-    wagon: render.pools.get('transport.trainWagon', () => trainGeometry(false), { castShadow: true }),
+    cars: CAR_COLORS.map((c, k) =>
+      render.pools.get(`transport.car${k}`, (lod) => vehicleGeometry(render.assets, `transport/car_${k % CAR_BODIES}`, lod, { body: c }, () => carGeometry(c)), { castShadow: false }),
+    ),
+    bus: render.pools.get('transport.bus', (lod) => vehicleGeometry(render.assets, 'transport/bus', lod, {}, busGeometry), { castShadow: false }),
+    cab: render.pools.get('transport.trainCab', (lod) => vehicleGeometry(render.assets, 'transport/trainCab', lod, {}, () => trainGeometry(true)), { castShadow: true }),
+    wagon: render.pools.get('transport.trainWagon', (lod) => vehicleGeometry(render.assets, 'transport/trainWagon', lod, {}, () => trainGeometry(false)), { castShadow: true }),
   };
   const m = new Matrix4();
   const q = new Quaternion();

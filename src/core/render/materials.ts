@@ -6,9 +6,11 @@
  *  - a thin shoreline foam stripe on every surface that crosses the sea surface,
  *  - the data overlay texture (heatmaps) sampled by world position,
  *  - a faint height-based haze towards the map edges,
- *  - a global fade used by the underground view.
+ *  - a global fade used by the underground view,
+ *  - behind a switch (experiment 6.1 of docs/BLENDER_ASSETS_PLAN.md, off by default): a small
+ *    greyscale detail texture multiplied onto the vertex colour of crafted models.
  */
-import { Color, DoubleSide, FrontSide, MeshLambertMaterial, MeshStandardMaterial, type Texture } from 'three';
+import { Color, DoubleSide, FrontSide, MeshLambertMaterial, MeshStandardMaterial, type Material, type Texture } from 'three';
 import { WATER } from './palette';
 
 export interface SharedUniforms {
@@ -41,6 +43,10 @@ export interface SharedUniforms {
   uHazeColor: { value: Color };
   /** 0..1: how far the haze pulls surfaces at the map edge towards `uHazeColor`. */
   uHazeStrength: { value: number };
+  /** Detail texture of experiment 6.1: one tileable pattern per channel (courses, tiles, grain). */
+  uDetail: { value: Texture | null };
+  /** 0..1: how strongly the detail texture darkens and lightens the vertex colour. */
+  uDetailMix: { value: number };
 }
 
 /** How the city material is shaded. `standard` is the PBR experiment (GRAPHICS_PLAN 3.4c). */
@@ -52,6 +58,32 @@ export function setCityShading(mode: CityShading): void {
 }
 export function getCityShading(): CityShading {
   return cityShading;
+}
+
+/** Repeats of the detail texture per tile: its eight courses come to sixteen per tile of height. */
+export const DETAIL_REPEAT = 2;
+let cityDetail = false;
+const cityMaterials = new Set<Material>();
+/**
+ * Switches the detail texture of experiment 6.1 in the city materials. While it is off the
+ * shader has no detail code at all (the `CITY_DETAIL` define is absent), so the switch costs
+ * nothing until it is used.
+ */
+export function setCityDetail(on: boolean): void {
+  if (on === cityDetail) return;
+  cityDetail = on;
+  for (const mat of cityMaterials) {
+    applyDetailDefine(mat);
+    mat.needsUpdate = true;
+  }
+}
+export function getCityDetail(): boolean {
+  return cityDetail;
+}
+function applyDetailDefine(mat: Material): void {
+  const defines = (mat.defines ??= {});
+  if (cityDetail) defines['CITY_DETAIL'] = '';
+  else delete defines['CITY_DETAIL'];
 }
 
 export function createSharedUniforms(): SharedUniforms {
@@ -68,6 +100,8 @@ export function createSharedUniforms(): SharedUniforms {
     uGradeContrast: { value: 1 },
     uHazeColor: { value: new Color(0.6, 0.7, 0.8) },
     uHazeStrength: { value: 0 },
+    uDetail: { value: null },
+    uDetailMix: { value: 0.55 },
   };
 }
 
@@ -116,7 +150,37 @@ uniform float uTime;
 varying vec3 vGlow;
 varying float vCityOcc;
 varying vec3 vCityWorld;
+#ifdef CITY_DETAIL
+attribute float detail;
+varying vec3 vCityDetail;
+#endif
 ${CITY_WAVE_GLSL}`;
+
+/**
+ * Detail texture coordinates from the world position (the assets carry none): level faces are
+ * mapped from above, every other face along its horizontal run and the height, so courses and
+ * tile rows stay level and line up from building to building. z carries the pattern.
+ */
+const DETAIL_VERTEX_GLSL = `
+        #ifdef CITY_DETAIL
+          vec3 cityN = normal;
+          #ifdef USE_INSTANCING
+            cityN = mat3(instanceMatrix) * cityN;
+          #endif
+          cityN = normalize(mat3(modelMatrix) * cityN);
+          vec2 cityUv = abs(cityN.y) > 0.9 ? vCityWorld.xz : vec2(abs(cityN.x) > abs(cityN.z) ? vCityWorld.z : vCityWorld.x, vCityWorld.y);
+          vCityDetail = vec3(cityUv * ${DETAIL_REPEAT.toFixed(1)}, detail);
+        #endif`;
+
+/** The pattern of the face's channel, centred on mid grey, multiplied onto the colour. */
+const DETAIL_FRAGMENT_GLSL = `
+        #ifdef CITY_DETAIL
+          if (vCityDetail.z > 0.5) {
+            vec3 cityTex = texture2D(uDetail, vCityDetail.xy).rgb;
+            float cityPat = vCityDetail.z < 1.5 ? cityTex.r : (vCityDetail.z < 2.5 ? cityTex.g : cityTex.b);
+            diffuseColor.rgb *= mix(1.0, cityPat * 2.0, uDetailMix);
+          }
+        #endif`;
 
 const FRAGMENT_HEAD = `
 uniform float uNight;
@@ -131,6 +195,11 @@ uniform float uHazeStrength;
 varying vec3 vGlow;
 varying float vCityOcc;
 varying vec3 vCityWorld;
+#ifdef CITY_DETAIL
+uniform sampler2D uDetail;
+uniform float uDetailMix;
+varying vec3 vCityDetail;
+#endif
 ${CITY_WAVE_GLSL}`;
 
 /**
@@ -185,7 +254,10 @@ export function createCityMaterial(shared: SharedUniforms, opts: CityMaterialOpt
   mat.shadowSide = FrontSide;
   // A geometry that was not made by GeoBuilder has no `glow` or `occlusion` attribute. Give both an
   // explicit default: otherwise the shader reads whatever value an earlier program left in that slot.
-  (mat as { defaultAttributeValues?: Record<string, number[]> }).defaultAttributeValues = { glow: [0, 0, 0], occlusion: [0] };
+  (mat as { defaultAttributeValues?: Record<string, number[]> }).defaultAttributeValues = { glow: [0, 0, 0], occlusion: [0], detail: [0] };
+  applyDetailDefine(mat);
+  cityMaterials.add(mat);
+  mat.addEventListener('dispose', () => cityMaterials.delete(mat));
   if (opts.polygonOffset) {
     mat.polygonOffset = true;
     mat.polygonOffsetFactor = -opts.polygonOffset;
@@ -205,6 +277,8 @@ export function createCityMaterial(shared: SharedUniforms, opts: CityMaterialOpt
     shader.uniforms['uSeaY'] = shared.uSeaY;
     shader.uniforms['uHazeColor'] = shared.uHazeColor;
     shader.uniforms['uHazeStrength'] = shared.uHazeStrength;
+    shader.uniforms['uDetail'] = shared.uDetail;
+    shader.uniforms['uDetailMix'] = shared.uDetailMix;
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>${VERTEX_HEAD}`).replace(
       '#include <begin_vertex>',
       `#include <begin_vertex>
@@ -214,14 +288,14 @@ export function createCityMaterial(shared: SharedUniforms, opts: CityMaterialOpt
           vCityWorld = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
         #else
           vCityWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        #endif`,
+        #endif${DETAIL_VERTEX_GLSL}`,
     );
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>${FRAGMENT_HEAD}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        diffuseColor.rgb *= 1.0 - clamp(vCityOcc, 0.0, 1.0) * uBakedAo;
+        diffuseColor.rgb *= 1.0 - clamp(vCityOcc, 0.0, 1.0) * uBakedAo;${DETAIL_FRAGMENT_GLSL}
         ${useFoam ? foamGlsl(foam) : ''}
         ${
           useOverlay
@@ -241,6 +315,6 @@ export function createCityMaterial(shared: SharedUniforms, opts: CityMaterialOpt
       .replace('#include <opaque_fragment>', HAZE_GLSL);
   };
   // Distinct programs per option set.
-  mat.customProgramCacheKey = () => `city:${shading}:${useOverlay ? 1 : 0}:${useFoam ? 1 : 0}:${grey}`;
+  mat.customProgramCacheKey = () => `city:${shading}:${useOverlay ? 1 : 0}:${useFoam ? 1 : 0}:${grey}:${cityDetail ? 1 : 0}`;
   return mat;
 }

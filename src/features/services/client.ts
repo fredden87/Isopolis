@@ -1,9 +1,13 @@
 import type { ClientCore } from '@core/client';
 import { S_ABANDONED, S_CONSTRUCTING, S_DISABLED, S_NO_POWER } from '@core/grid';
-import { ramp } from '@core/render';
+import { assetUrls, buildSite, ramp } from '@core/render';
 import { KIND_LABEL, SERVICE_STRUCTURES } from './config';
 import { SERVICE_DEFS, SERVICE_LAYERS, type ServiceKind } from './contracts';
 import { construction, SERVICE_MODELS } from './render/models';
+import { isStartupModel } from './render/packs';
+
+/** Built models of this slice (tools/blender/assets/services), by file. */
+const MODEL_FILES = import.meta.glob('./render/models/*.glb', { query: '?gz', import: 'default', eager: true });
 
 const ICONS = {
   safety: '<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z"/>',
@@ -33,14 +37,18 @@ export function registerClient(client: ClientCore): void {
   const { render, ui, world } = client;
   world.defs.define(SERVICE_STRUCTURES);
 
+  render.assets.register({ id: 'services.start', urls: assetUrls('services', MODEL_FILES, isStartupModel), startup: true, pools: ['services.'] });
+  render.assets.register({ id: 'services.late', urls: assetUrls('services', MODEL_FILES, (f) => !isStartupModel(f)), pools: ['services.'] });
   render.structures.register('services.', (s, def) => {
     const build = SERVICE_MODELS[s.key];
     if (!build) return null;
     if (s.state & S_CONSTRUCTING) {
-      return { key: `services.site:${def.w}x${def.h}`, build: (g) => construction(g, def.w, def.h) };
+      return { key: `services.site:${def.w}x${def.h}`, build: (g) => void (buildSite(g, render.assets, def.w, def.h, { height: 1 }) || construction(g, def.w, def.h)) };
     }
     const on = (s.state & (S_NO_POWER | S_DISABLED | S_ABANDONED)) === 0;
-    return { key: `${s.key}:${on ? 'on' : 'off'}`, build: (g) => build(g, on) };
+    // Crafted model `services/<name>`; the procedural model is the fallback.
+    const name = `services/${s.key.slice('services.'.length)}`;
+    return { key: `${s.key}:${on ? 'on' : 'off'}`, hero: true, build: (g) => g.assetOr(render.assets.get(name), { on, lit: 0.6, seed: def.w * 7 + def.h }, () => build(g, on)) };
   });
 
   for (const o of OVERLAYS) {

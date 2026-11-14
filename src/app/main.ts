@@ -8,6 +8,8 @@
  *   &flat             completely flat test map
  *   &local            run the simulation on the main thread instead of a worker
  *   &quality=low|medium|high
+ *   &models=crafted|classic   Blender-built or procedural models (docs/BLENDER_ASSETS_PLAN.md)
+ *   ?gallery          every model on a flat test map (the review scene of the asset work)
  *   &shading=standard PBR shading experiment (docs/GRAPHICS_PLAN.md step 3.4c); default is lambert
  *   ?demo             load the demo city at start-up
  */
@@ -17,12 +19,13 @@ import { CoreCommands } from '@core/sim';
 import { localConnection, workerConnection, type SimConnection } from '@core/worker';
 import { loadDemoCity } from '@features/demo-city/client';
 import { CLIENT_SLICES } from './clientSlices';
+import { openGallery, type Gallery } from './gallery';
 import { SIM_SLICES } from './simSlices';
 
 declare global {
   interface Window {
     /** Debug / test handle. */
-    __iso?: { client: ClientCore; ready: Promise<void>; errors: string[] };
+    __iso?: { client: ClientCore; ready: Promise<void>; errors: string[]; gallery?: Gallery };
   }
 }
 
@@ -45,14 +48,28 @@ async function main(): Promise<void> {
   if (params.get('shading') === 'standard') setCityShading('standard');
   const autostart = params.has('autostart');
   const demo = params.has('demo');
-  const client = new ClientCore(conn, root, { skipIntro: autostart || demo });
+  const gallery = params.has('gallery');
+  const client = new ClientCore(conn, root, { skipIntro: autostart || demo || gallery });
   const quality = params.get('quality');
   if (quality === 'low' || quality === 'medium' || quality === 'high') client.settings.set('quality', quality);
+  const models = params.get('models');
+  if (models === 'crafted' || models === 'classic') client.settings.set('models', models);
+  // `&experiments=detail,bevels,portraits` switches on experiments of the crafted models (all off by default).
+  const experiments = params.get('experiments');
+  if (experiments !== null) {
+    const on = experiments.split(',');
+    client.settings.set('detailTexture', on.includes('detail'));
+    client.settings.set('smoothBevels', on.includes('bevels'));
+    client.settings.set('portraits', on.includes('portraits'));
+  }
   for (const register of CLIENT_SLICES) register(client);
   client.render.attach(client.ui.canvas);
+  // The start-up pack is awaited before the first city is shown; the other packs follow in the
+  // background and rebuild the models that were drawn procedurally until then.
+  const assets = client.render.assets.loadStartup().then(() => void client.render.assets.loadRest());
 
   const ready = (async (): Promise<void> => {
-    await client.sim.ready;
+    await Promise.all([client.sim.ready, assets]);
     if (autostart) {
       const size = Number(params.get('size') ?? 64);
       await client.sim.exec(CoreCommands.NewGame, {
@@ -66,6 +83,7 @@ async function main(): Promise<void> {
       await client.sim.exec(CoreCommands.Found, undefined);
     }
     if (demo) await loadDemoCity(client);
+    if (gallery && window.__iso) window.__iso.gallery = await openGallery(client, params);
   })();
   window.__iso = { client, ready, errors };
   await ready;

@@ -12,6 +12,8 @@ specification.
 - **Frame-rate targets are not verified.** The build machine has no GPU; under software WebGL the demo city renders at 3–7 fps at 1366×768. The 60 fps (128×128) and 30 fps (256×256) targets need to be checked on real hardware. Simulation targets are verified: 0.93 ms per tick at 109,000 residents on 128×128, 1.43 ms on 256×256, initial load 0.4 s.
 - **Seaport and airport are buildings, not zones**, and the military base arrives only through the offer.
 - **Preact is not used**; the UI is plain DOM.
+- **Models are no longer generated in code at run time.** The brief asked for every asset to be procedural. Buildings, trees, vehicles and street furniture are now built offline by Python scripts in Blender and shipped as 291 small `.glb` files (1.78 MB compressed, `docs/BLENDER_ASSETS_PLAN.md`); terrain, water, roads, effects and sound are still generated in the browser. The procedural models remain as the `classic` model set (Options menu, `&models=classic`) and as the fallback for any file that fails to load. Two optional experiments, off by default, add the game's only image files: a 14 KB detail texture and 45 landmark portraits.
+- **The crafted models are not profiled on a GPU.** Their cost is held by triangle, draw-call and download budgets that are measured and tested; frame times on real hardware are step 5.4 of the asset plan, with a measuring guide.
 
 ## Against the specification
 

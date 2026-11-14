@@ -1,10 +1,15 @@
 import type { ClientCore, ClientWorld } from '@core/client';
 import { S_BURNING, S_CONSTRUCTING, S_DISABLED, SURFACE_NONE, SURFACE_RUBBLE, SURFACE_STRUCTURE, WATER_FRESH } from '@core/grid';
+import { assetUrls } from '@core/render';
 import { LINE_COST, PLANT_DEFS, SURFACE_POWER_LINE_KIND } from './config';
 import { PLANT_KEYS, POWER_LAYERS, PowerCommands } from './contracts';
-import { registerPlantEffects } from './render/effects';
+import { plantAsset, registerPlantEffects } from './render/effects';
 import { registerLineLayer } from './render/lines';
 import { facingWater, PLANT_MODELS } from './render/models';
+import { isStartupModel } from './render/packs';
+
+/** Built models of this slice (tools/blender/assets/power), by file. */
+const MODEL_FILES = import.meta.glob('./render/models/*.glb', { query: '?gz', import: 'default', eager: true });
 
 const ZONE_LAYER = 'zoning.zone';
 
@@ -53,7 +58,9 @@ export function registerClient(client: ClientCore): void {
   world.addLayer({ id: POWER_LAYERS.powered, type: 'u8', sync: true });
   world.defs.define(PLANT_DEFS);
 
-  // Models.
+  // Models: crafted (`power/<name>`) with the procedural plant as the fallback.
+  render.assets.register({ id: 'power.start', urls: assetUrls('power', MODEL_FILES, isStartupModel), startup: true, pools: ['power.'] });
+  render.assets.register({ id: 'power.late', urls: assetUrls('power', MODEL_FILES, (f) => !isStartupModel(f)), pools: ['power.'] });
   render.structures.register('power.', (s, _def, w) => {
     const build = PLANT_MODELS[s.key];
     if (!build) return null;
@@ -61,7 +68,8 @@ export function registerClient(client: ClientCore): void {
     return {
       key: `${s.key}:${on ? 'on' : 'off'}`,
       rotation: s.key === PLANT_KEYS.hydro ? facingWater(w, s) : 0,
-      build: (g) => build(g, on),
+      hero: true,
+      build: (g) => g.assetOr(render.assets.get(plantAsset(s.key)), { on, lit: 0.65, seed: 11 }, () => build(g, on)),
     };
   });
   registerLineLayer(client);

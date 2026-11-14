@@ -2,7 +2,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { ClientCore, ClientWorld } from '@core/client';
 import { S_CONSTRUCTING, type Structure } from '@core/grid';
-import { GLOW, GeoBuilder, HEIGHT_STEP, PORTS, SIGNAL, type InstancePool } from '@core/render';
+import { GLOW, GeoBuilder, HEIGHT_STEP, PORTS, SIGNAL, assetUrls, type InstancePool } from '@core/render';
 import { PORT_DEFS } from '../contracts';
 import { plane } from './models';
 
@@ -21,6 +21,9 @@ interface Route {
   pool: InstancePool;
   handle: number;
 }
+
+/** Built models of this slice (tools/blender/assets/ports), by file. */
+const MODEL_FILES = import.meta.glob('./models/*.glb', { query: '?gz', import: 'default', eager: true });
 
 function shipGeometry(): ReturnType<GeoBuilder['build']> {
   const g = new GeoBuilder();
@@ -144,8 +147,14 @@ function flightPath(s: Structure, ground: number): P3[] {
 
 export function registerCraft(client: ClientCore): void {
   const { render, world } = client;
-  const ships = render.pools.get('ports.ship', shipGeometry, { castShadow: true });
-  const planes = render.pools.get('ports.plane', planeGeometry, { castShadow: true });
+  // Crafted craft (`ports/ship`, `ports/plane`) with the procedural ones as the fallback.
+  render.assets.register({ id: 'ports.craft', urls: assetUrls('ports', MODEL_FILES, (f) => f === 'ship' || f === 'plane'), pools: ['ports.'] });
+  const crafted = (name: string, fallback: () => ReturnType<GeoBuilder['build']>) => (lod: 0 | 1): ReturnType<GeoBuilder['build']> => {
+    const asset = render.assets.get(name);
+    return asset ? new GeoBuilder({ ground: null, lod }).asset(asset).build() : fallback();
+  };
+  const ships = render.pools.get('ports.ship', crafted('ports/ship', shipGeometry), { castShadow: true });
+  const planes = render.pools.get('ports.plane', crafted('ports/plane', planeGeometry), { castShadow: true });
   let routes: Route[] = [];
   let dirty = true;
   const m = new Matrix4();

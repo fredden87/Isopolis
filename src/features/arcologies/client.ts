@@ -1,6 +1,6 @@
 import type { ClientCore } from '@core/client';
 import { S_BURNING, S_DISABLED, S_NO_POWER, type Structure } from '@core/grid';
-import { GeoBuilder, type Emitter } from '@core/render';
+import { GeoBuilder, anchorPoints, assetUrls, type Emitter } from '@core/render';
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { ARCOLOGY_STRUCTURES, capacityOf } from './config';
 import { ARCOLOGY_DEFS } from './contracts';
@@ -27,14 +27,28 @@ function litShare(s: Structure, capacity: number): number {
   return 0.1 + bucket * 0.2;
 }
 
+/** Built models of this slice (tools/blender/assets/arcologies), by file. */
+const MODEL_FILES = import.meta.glob('./render/models/*.glb', { query: '?gz', import: 'default', eager: true });
+
+/** Name of the crafted model of an arcology: `arcologies/<name>`. */
+function arcologyAsset(key: string): string {
+  return `arcologies/${key.slice('arcologies.'.length)}`;
+}
+
 function registerEffects(client: ClientCore): void {
   const { render, world } = client;
-  const halo = render.pools.get('arcologies.halo', () => {
-    // The halo floats: no ground plane to darken it.
-    const g = new GeoBuilder({ ground: null });
-    buildHalo(g);
-    return g.build();
-  }, { castShadow: false });
+  const halo = render.pools.get(
+    'arcologies.halo',
+    (lod) => {
+      // The halo floats: no ground plane to darken it.
+      const g = new GeoBuilder({ ground: null, lod });
+      const asset = render.assets.get('arcologies/aurora');
+      if (asset?.nodes['halo']) g.asset(asset, { node: 'halo' });
+      else buildHalo(g);
+      return g.build();
+    },
+    { castShadow: false, hero: true },
+  );
   interface Live {
     emitters: Emitter[];
     halo: number;
@@ -59,21 +73,29 @@ function registerEffects(client: ClientCore): void {
     const cx = s.x + s.w / 2;
     const cz = s.y + s.h / 2;
     const l: Live = { emitters: [], halo: 0, pos: null };
+    const asset = render.assets.get(arcologyAsset(s.key));
     if (s.key === ARCOLOGY_DEFS.ironreach && working(s) && s.pop > 0) {
-      for (const [x, y, z] of IRONREACH_CHIMNEYS) {
+      // The flue tops: the crafted model's anchors, else the hand-typed table.
+      const flues = anchorPoints(asset, 'darkSmoke');
+      for (const [x, y, z] of flues.length > 0 ? flues : IRONREACH_CHIMNEYS) {
         l.emitters.push(render.particles.addEmitter({ x: cx + x, y: base + y, z: cz + z, kind: 'darkSmoke', rate: 4, radius: 0.08 }));
       }
     }
     if (s.key === ARCOLOGY_DEFS.aurora && working(s)) {
-      l.pos = new Vector3(cx, base + 3.05, cz);
+      const [hx, hy, hz] = anchorPoints(asset, 'halo')[0] ?? [0, 3.05, 0];
+      l.pos = new Vector3(cx + hx, base + hy, cz + hz);
       m.compose(l.pos, q.setFromAxisAngle(up, 0), one);
       l.halo = halo.add(m);
     }
     live.set(s.id, l);
   };
-  world.onReset(() => {
+  const rebuild = (): void => {
     for (const id of [...live.keys()]) drop(id);
     for (const s of world.structures.values()) attach(s);
+  };
+  world.onReset(rebuild);
+  render.assets.onChange((change) => {
+    if (change.pools.some((p) => 'arcologies.'.startsWith(p))) rebuild();
   });
   world.onStructures((patch) => {
     for (const id of patch.del) drop(id);
@@ -93,11 +115,17 @@ function registerEffects(client: ClientCore): void {
 export function registerClient(client: ClientCore): void {
   const { render, ui, world } = client;
   world.defs.define(ARCOLOGY_STRUCTURES);
+  // Crafted models (`arcologies/<name>`), loaded in the background: arcologies come last.
+  render.assets.register({ id: 'arcologies', urls: assetUrls('arcologies', MODEL_FILES), pools: ['arcologies.'] });
   render.structures.register('arcologies.', (s, def) => {
     const build = ARCOLOGY_MODELS[s.key];
     if (!build) return null;
     const lit = litShare(s, capacityOf(def));
-    return { key: `${s.key}:${lit.toFixed(1)}`, build: (g) => build(g, lit) };
+    return {
+      key: `${s.key}:${lit.toFixed(1)}`,
+      hero: true,
+      build: (g) => g.assetOr(render.assets.get(arcologyAsset(s.key)), { on: lit > 0, lit, seed: 101 }, () => build(g, lit)),
+    };
   });
   registerEffects(client);
   ui.toolbar.addGroup(LANDMARKS_GROUP);

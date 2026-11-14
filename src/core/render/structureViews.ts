@@ -19,6 +19,8 @@ export interface StructureModel {
   /** Quarter turns around Y (0..3), e.g. to face a road. */
   rotation?: number;
   castShadow?: boolean;
+  /** A landmark: keeps its near level of detail longer than zone buildings (InstancePools.setLod). */
+  hero?: boolean;
 }
 
 export type StructureView = (s: Structure, def: StructureDef, world: ClientWorld) => StructureModel | null;
@@ -53,7 +55,6 @@ export class StructureViews {
   private placed = new Map<number, Placed>();
   private iconSprites = new Map<number, Sprite>();
   private iconMaterials: Array<SpriteMaterial | null> = [null, null, null];
-  private heights = new Map<number, number>();
 
   constructor(
     private readonly world: ClientWorld,
@@ -77,7 +78,7 @@ export class StructureViews {
 
   /** Model height (world units) of a rendered structure, for effects placed on its roof. */
   heightOf(id: number): number {
-    return this.heights.get(id) ?? 0.5;
+    return this.placed.get(id)?.pool.mesh.geometry.boundingBox?.max.y ?? 0.5;
   }
 
   rebuildAll(): void {
@@ -117,19 +118,15 @@ export class StructureViews {
       return;
     }
     if (cur) cur.pool.remove(cur.handle);
-    let height = 0.5;
     const pool = this.pools.get(
       model.key,
-      () => {
-        const g = new GeoBuilder();
+      (lod) => {
+        const g = new GeoBuilder({ lod });
         model.build(g);
         return g.build();
       },
-      { region: [Math.floor(s.x / REGION), Math.floor(s.y / REGION)], castShadow: model.castShadow ?? true },
+      { region: [Math.floor(s.x / REGION), Math.floor(s.y / REGION)], castShadow: model.castShadow ?? true, hero: model.hero ?? false },
     );
-    const box = pool.mesh.geometry.boundingBox;
-    if (box) height = box.max.y;
-    this.heights.set(s.id, height);
     const m = new Matrix4().compose(
       new Vector3(s.x + s.w / 2, this.baseY(s), s.y + s.h / 2),
       new Quaternion().setFromAxisAngle(AXIS_Y, (rotation * Math.PI) / 2),
@@ -146,7 +143,6 @@ export class StructureViews {
       cur.pool.remove(cur.handle);
       this.placed.delete(id);
     }
-    this.heights.delete(id);
     const sprite = this.iconSprites.get(id);
     if (sprite) {
       this.icons.remove(sprite);

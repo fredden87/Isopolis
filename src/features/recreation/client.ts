@@ -1,11 +1,15 @@
 import type { ClientCore } from '@core/client';
 import { S_BURNING, S_DISABLED, type Structure } from '@core/grid';
-import { GeoBuilder, HEIGHT_STEP, type Emitter, type InstancePool } from '@core/render';
+import { GeoBuilder, HEIGHT_STEP, anchorPoints, assetUrls, type Emitter, type InstancePool } from '@core/render';
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { RECREATION_STRUCTURES } from './config';
 import { RECREATION_DEFS } from './contracts';
 import { buildBoat, facingWater, RECREATION_MODELS } from './render/models';
+import { isStartupModel } from './render/packs';
 import { rotateOffset } from './render/shapes';
+
+/** Built models of this slice (tools/blender/assets/recreation), by file. */
+const MODEL_FILES = import.meta.glob('./render/models/*.glb', { query: '?gz', import: 'default', eager: true });
 
 const ICONS: Record<string, string> = {
   group: '<path d="M12 3l5 7h-3l4 6H6l4-6H7z"/><path d="M12 16v5"/>',
@@ -29,7 +33,10 @@ function registerEffects(client: ClientCore): void {
   const { render, world } = client;
   const live = new Map<number, Live>();
   const boatPools = [0, 1, 2].map((v) =>
-    render.pools.get(`recreation.boat.${v}`, () => {
+    render.pools.get(`recreation.boat.${v}`, (lod) => {
+      // Crafted boats (`recreation/boat_<v>`) float: no ground plane to bake against.
+      const asset = render.assets.get(`recreation/boat_${v}`);
+      if (asset) return new GeoBuilder({ ground: null, lod }).asset(asset).build();
       const g = new GeoBuilder();
       buildBoat(g, v);
       return g.build();
@@ -62,7 +69,8 @@ function registerEffects(client: ClientCore): void {
     const cx = s.x + s.w / 2;
     const cz = s.y + s.h / 2;
     if (s.key === RECREATION_DEFS.fountain && open(s) && fountains < MAX_FOUNTAINS) {
-      l.emitters.push(render.particles.addEmitter({ x: cx, y: base + 0.47, z: cz, kind: 'spray', rate: 9, radius: 0.03 }));
+      const [ax, ay, az] = anchorPoints(render.assets.get('recreation/fountain'), 'spray')[0] ?? [0, 0.47, 0];
+      l.emitters.push(render.particles.addEmitter({ x: cx + ax, y: base + ay, z: cz + az, kind: 'spray', rate: 9, radius: 0.03 }));
       fountains++;
     }
     if (s.key === RECREATION_DEFS.marina) {
@@ -116,14 +124,19 @@ function registerEffects(client: ClientCore): void {
 export function registerClient(client: ClientCore): void {
   const { render, ui, world } = client;
   world.defs.define(RECREATION_STRUCTURES);
+  render.assets.register({ id: 'recreation.start', urls: assetUrls('recreation', MODEL_FILES, isStartupModel), startup: true, pools: ['recreation.'] });
+  render.assets.register({ id: 'recreation.late', urls: assetUrls('recreation', MODEL_FILES, (f) => !isStartupModel(f)), pools: ['recreation.'] });
   render.structures.register('recreation.', (s, _def, w) => {
     const build = RECREATION_MODELS[s.key];
     if (!build) return null;
     const lit = (s.state & (S_DISABLED | S_BURNING)) === 0;
+    // Crafted model `recreation/<name>`; the procedural model is the fallback.
+    const name = `recreation/${s.key.slice('recreation.'.length)}`;
     return {
       key: `${s.key}:${lit ? 1 : 0}`,
       rotation: s.key === RECREATION_DEFS.marina ? facingWater(w, s) : 0,
-      build: (g) => build(g, lit),
+      hero: true,
+      build: (g) => g.assetOr(render.assets.get(name), { on: lit, lit: 0.85, seed: 5 }, () => build(g, lit)),
     };
   });
   registerEffects(client);

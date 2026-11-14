@@ -6,3 +6,5 @@ playwright-report/
 .vite/
 coverage/
 tmp/
+tools/blender/palette.json
+__pycache__/
