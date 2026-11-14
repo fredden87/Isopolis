@@ -4,6 +4,9 @@
  * client mirror use them; the simulation additionally journals edits (for undo)
  * and tracks dirty cells (for the incremental diff protocol).
  */
+/** How a bulk layer travels from the city server (see LayerSpec.sync). */
+export type LayerSync = 'slow' | 'demand';
+
 export type LayerType = 'u8' | 'u16' | 'i16' | 'i32' | 'f32';
 export type LayerData = Uint8Array | Uint16Array | Int16Array | Int32Array | Float32Array;
 
@@ -13,8 +16,14 @@ export interface LayerSpec {
   type: LayerType;
   /** One cell per tile corner ((size+1)^2) instead of per tile. Only `heights` uses this. */
   corner?: boolean;
-  /** Mirror this layer to the client (incremental diffs). Default false. */
-  sync?: boolean;
+  /**
+   * Mirror this layer to the client (incremental diffs). Default false. On the city server
+   * (docs/MULTIPLAYER_SERVER_PLAN.md step 4.4) a bulk layer that is recomputed whole every month says
+   * how it travels: `slow` goes to every client at most once a second; `demand` goes only to clients
+   * that show it (an overlay), at most twice a second. A browser's own worker sends every synced
+   * layer as before.
+   */
+  sync?: boolean | LayerSync;
   /** Include this layer in save files and the state hash. Default true. */
   persist?: boolean;
   /** Initial fill value after a reset. Default 0. */

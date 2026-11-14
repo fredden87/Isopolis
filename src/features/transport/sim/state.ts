@@ -102,7 +102,7 @@ export class TransportState {
 
   constructor(private readonly sim: SimCore) {
     const w = sim.world;
-    this.traffic = w.addLayer<Uint8Array>({ id: TRANSPORT_LAYERS.traffic, type: 'u8', sync: true });
+    this.traffic = w.addLayer<Uint8Array>({ id: TRANSPORT_LAYERS.traffic, type: 'u8', sync: 'slow' });
     this.subway = w.addLayer<Uint8Array>({ id: TRANSPORT_LAYERS.subway, type: 'u8', sync: true });
     this.deck = w.addLayer<Uint8Array>({ id: TRANSPORT_LAYERS.deck, type: 'u8', sync: true });
     this.tunnel = w.addLayer<Uint8Array>({ id: TRANSPORT_TUNNEL_LAYER, type: 'u8', sync: true });

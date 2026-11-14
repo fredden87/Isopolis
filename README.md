@@ -209,32 +209,38 @@ grade, stable shadows and new water (`docs/GRAPHICS_PLAN.md`). The same views be
 
 ## Play with friends
 
-Two to eight friends can build **one shared city** together, in real time, with no account and no
-game server.
+Up to sixteen friends can build **one shared city** together, in real time, on the **Isopolis city
+server**: the game's own `vite preview` (or `vite dev`) process, which runs the city and keeps it
+when everyone has gone. No account is needed.
 
-1. Open your city and choose **Multiplayer ▸ Play with friends…**. Enter your name and press
-   **Host this city**.
-2. Press **Copy invite link** and send the link to your friends. Whoever opens it joins your city
-   where it is, even while the clock runs.
-3. Build together. Everyone spends from the same treasury (the Budget window shows who spent what),
-   and everyone sees the others' cursors and the tool they hold. Press <kbd>Enter</kbd> to chat.
+1. Start the server where your friends can reach it: `npm run build && npx vite preview --host 0.0.0.0`
+   (on a tailnet or a LAN; see [`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md)).
+2. Open the game from that server, open your city and choose **Multiplayer ▸ Play with friends…**.
+   **Host this city on the server** puts the city you are playing on the server (you are its
+   owner); **Join the shared city** opens the server's default city instead.
+3. Press **Copy invite link** and send the link (`/?city=…`) to your friends. Whoever opens it joins
+   the city where it is, even while the clock runs.
+4. Build together. Everyone spends from the same treasury (the Budget window shows who spent what),
+   sees the others' cursors and the tool they hold, and a placement shows at once in your colour
+   while the server confirms it. Press <kbd>Enter</kbd> to chat (`/mute name` hides someone).
 
-The host controls the speed and the room (**Multiplayer ▸ Players**): roles (builder or viewer),
-whether anyone may change the speed or the players vote, who may take out bonds and pass
-ordinances, and whether guests may start disasters. Only the host saves the shared city and can load
-a saved one into the running game; a guest can keep a copy with **File ▸ Save**. If a guest's tab
-closes, opening the link again brings them back as the same player.
+The owner sets the rules (**Multiplayer ▸ Players**): roles (builder or viewer), whether anyone may
+change the speed or the players vote, who may take out bonds and pass ordinances, and whether
+builders may start disasters. Only the owner can replace the city (File ▸ New, File ▸ Load); anyone
+can keep a copy with **File ▸ Save**. A closed or reloaded tab comes back as the same player (with
+its colour and its own undo). A full city lets newcomers watch and wait in a queue. The server saves
+every city each in-game month and when it stops, and a city wakes up again on the next visit.
 
-How it works: every browser runs the whole simulation, and only commands travel; the host's game
-puts them in order. Each month every player's game checks that its city is identical to the host's,
-and fixes itself if not. Players connect directly (WebRTC) after meeting through public Nostr
-relays; the room password stays in the link's `#` part and is never sent to a server.
+How it works: the server runs the only simulation, one worker thread per city. Browsers send only
+commands and draw the state the server streams to them: over a WebRTC data channel (UDP) when it
+can be opened, else over a WebSocket on the same port as the page. The badge in the status bar
+shows which. A game opened from any plain static host has no server: single player works as always,
+and the Multiplayer menu says the city server is unreachable.
 
 > [!NOTE]
-> Behind strict firewalls (some offices, mobile networks) a direct connection can fail. Then either
-> add a TURN server when you build the game (`VITE_TURN_URLS`, `VITE_TURN_USERNAME`,
-> `VITE_TURN_CREDENTIAL`; see [`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md)), or run the small relay
-> server in [`server/`](server/) on your own machine and build the game with `VITE_RELAY_URL`.
+> `tailscale serve` (HTTPS) carries the page and the WebSocket; WebRTC's UDP goes straight to the
+> machine's Tailscale or LAN address, so open the UDP port in the firewall (under WSL2 also in the
+> Hyper-V firewall). Without UDP the game falls back to the WebSocket by itself within 7 seconds.
 
 ## Controls
 
@@ -344,7 +350,7 @@ Measured by the soak test, headless:
 | [`GAMEPLAY_NOTES.md`](GAMEPLAY_NOTES.md) | Formulas and constants as built, and how the balance was tuned |
 | [`KNOWN_DIFFERENCES.md`](KNOWN_DIFFERENCES.md) | Deliberate deviations and simplifications |
 | [`docs/PLAN.md`](docs/PLAN.md) · [`docs/PROGRESS.md`](docs/PROGRESS.md) · [`docs/DECISIONS.md`](docs/DECISIONS.md) | Build plan, progress log and design decisions |
-| [`docs/MULTIPLAYER_PLAN.md`](docs/MULTIPLAYER_PLAN.md) · [`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md) | Co-op multiplayer: lockstep design, protocol, measured numbers; running the relay and TURN yourself |
+| [`docs/MULTIPLAYER_SERVER_PLAN.md`](docs/MULTIPLAYER_SERVER_PLAN.md) · [`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md) | Co-op multiplayer on the city server: design, wire format, measured budgets; running the server (tailnet, LAN, UDP, environment). [`docs/MULTIPLAYER_PLAN.md`](docs/MULTIPLAYER_PLAN.md) is the replaced lockstep design |
 | [`docs/BLENDER_ASSETS_PLAN.md`](docs/BLENDER_ASSETS_PLAN.md) | The crafted models: pipeline, asset contract, budgets with measured numbers, how to profile on real hardware |
 
 ---

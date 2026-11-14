@@ -1,5 +1,6 @@
 /** water slice contract. SPEC.md section 10. */
 import { defineCommand, defineModel, defineQuery } from '@core/bus';
+import { object, tileList } from '@core/bus/validate';
 
 export const WATER_LAYERS = {
   /** u8, synced: 1 = a pipe lies under this tile (structures carry water without one). */
@@ -17,9 +18,9 @@ export interface WaterQueries {
 export const WaterQ = defineQuery<WaterQueries>('water');
 
 export const WaterCommands = {
-  Pipe: defineCommand<{ tiles: number[] }, { built: number }>('water.pipe', { undoable: true }),
+  Pipe: defineCommand<{ tiles: number[] }, { built: number }>('water.pipe', { undoable: true, validate: object({ tiles: tileList() }) }),
   /** Removes pipes (bulldozer in underground view). */
-  RemovePipes: defineCommand<{ tiles: number[] }, { removed: number }>('water.removePipes'),
+  RemovePipes: defineCommand<{ tiles: number[] }, { removed: number }>('water.removePipes', { validate: object({ tiles: tileList() }) }),
 };
 
 export interface WaterStats {

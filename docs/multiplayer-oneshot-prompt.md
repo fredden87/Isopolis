@@ -30,8 +30,8 @@ the Definition of Done at the bottom is met.
    `@cloudflare/vitest-pool-workers`), but **do not deploy** and do not create any Cloudflare account or
    resource. Put it in a top-level `server/` folder with its own `package.json` so the static game build
    does not depend on it. Peer-to-peer (Trystero) stays the default transport; the relay is chosen with a
-   `VITE_RELAY_URL` build variable, and the room setting only appears when that variable is set.
-3. **TURN:** ship STUN only. Read TURN servers from `VITE_TURN_*` variables and document how to add one.
+   a build-time relay URL (since removed) build variable, and the room setting only appears when that variable is set.
+3. **TURN:** ship STUN only. Read TURN servers from build-time TURN variables (since removed) variables and document how to add one.
    Do not hard-code any third-party credentials.
 4. **Phase 5 decisions:** use the ones in the plan's table as they stand (shared treasury, sequencer order
    wins conflicts, host controls speed by default with room options, roles host / builder / viewer,

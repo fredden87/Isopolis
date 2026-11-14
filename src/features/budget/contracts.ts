@@ -1,5 +1,6 @@
 /** budget slice contract: taxes, ordinances, bonds, funding, advisors, bankruptcy. SPEC.md section 22. */
 import { defineCommand, defineEvent, defineModel, defineQuery } from '@core/bus';
+import { bool, int, none, num, object, oneOf, str } from '@core/bus/validate';
 
 /** Funded departments. StructureDef.budget names one of these (or `build`, `parks`, `power`, `water`, which are always fully funded). */
 export type Dept = 'police' | 'fire' | 'health' | 'education' | 'transit';
@@ -39,15 +40,15 @@ export interface BudgetQueries {
 export const BudgetQ = defineQuery<BudgetQueries>('budget');
 
 export const BudgetCommands = {
-  SetTax: defineCommand<{ zone: 'r' | 'c' | 'i'; rate: number }, void>('budget.setTax'),
+  SetTax: defineCommand<{ zone: 'r' | 'c' | 'i'; rate: number }, void>('budget.setTax', { validate: object({ zone: oneOf('r', 'c', 'i'), rate: num(0, 20) }) }),
   /** level in 0..1.2 */
-  SetFunding: defineCommand<{ dept: Dept; level: number }, void>('budget.setFunding'),
-  SetOrdinance: defineCommand<{ key: string; on: boolean }, void>('budget.setOrdinance'),
-  IssueBond: defineCommand<void, { rate: number }>('budget.issueBond'),
+  SetFunding: defineCommand<{ dept: Dept; level: number }, void>('budget.setFunding', { validate: object({ dept: oneOf(...DEPTS), level: num(0, 1.2) }) }),
+  SetOrdinance: defineCommand<{ key: string; on: boolean }, void>('budget.setOrdinance', { validate: object({ key: str(48), on: bool }) }),
+  IssueBond: defineCommand<void, { rate: number }>('budget.issueBond', { validate: none }),
   /** Repays the bond with this id in full. */
-  RepayBond: defineCommand<{ id: number }, void>('budget.repayBond'),
+  RepayBond: defineCommand<{ id: number }, void>('budget.repayBond', { validate: object({ id: int(0, 0x7fffffff) }) }),
   /** After a recall from office: keep playing with a one-off bailout. */
-  AcceptBailout: defineCommand<void, void>('budget.acceptBailout'),
+  AcceptBailout: defineCommand<void, void>('budget.acceptBailout', { validate: none }),
 };
 
 export const BudgetEvents = {

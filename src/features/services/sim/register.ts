@@ -42,10 +42,10 @@ export function registerSim(sim: SimCore): void {
   const world = sim.world;
   sim.structures.define(SERVICE_STRUCTURES);
   const layers: Record<ServiceKind, Layer<Uint8Array>> = {
-    police: world.addLayer<Uint8Array>({ id: SERVICE_LAYERS.police, type: 'u8', sync: true }),
-    fire: world.addLayer<Uint8Array>({ id: SERVICE_LAYERS.fire, type: 'u8', sync: true }),
-    health: world.addLayer<Uint8Array>({ id: SERVICE_LAYERS.health, type: 'u8', sync: true }),
-    education: world.addLayer<Uint8Array>({ id: SERVICE_LAYERS.education, type: 'u8', sync: true }),
+    police: world.addLayer<Uint8Array>({ id: SERVICE_LAYERS.police, type: 'u8', sync: 'demand' }),
+    fire: world.addLayer<Uint8Array>({ id: SERVICE_LAYERS.fire, type: 'u8', sync: 'demand' }),
+    health: world.addLayer<Uint8Array>({ id: SERVICE_LAYERS.health, type: 'u8', sync: 'demand' }),
+    education: world.addLayer<Uint8Array>({ id: SERVICE_LAYERS.education, type: 'u8', sync: 'demand' }),
   };
   let state = freshState();
 

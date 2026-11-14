@@ -1,5 +1,6 @@
 /** industry slice contract. SPEC.md section 19. */
 import { defineCommand, defineModel, defineQuery } from '@core/bus';
+import { num, object, str } from '@core/bus/validate';
 
 export interface IndustryQueries {
   /** Multiplier on industrial pollution from the current industry mix (about 0.4..1.3). */
@@ -13,7 +14,9 @@ export const IndustryQ = defineQuery<IndustryQueries>('industry');
 
 export const IndustryCommands = {
   /** Sets the tax adjustment of one industry, in percentage points relative to the industrial property tax (-5..+5). */
-  SetTax: defineCommand<{ industry: string; adjust: number }, void>('industry.setTax'),
+  SetTax: defineCommand<{ industry: string; adjust: number }, void>('industry.setTax', {
+    validate: object({ industry: str(32), adjust: num(-5, 5) }),
+  }),
 };
 
 export interface IndustryRow {

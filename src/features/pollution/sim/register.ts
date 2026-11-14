@@ -11,7 +11,7 @@ import { diffuseInto, maskedMean } from './compute';
 /** Registers the simulation part of the pollution slice. */
 export function registerSim(sim: SimCore): void {
   const world = sim.world;
-  const layer = world.addLayer<Uint8Array>({ id: POLLUTION_LAYER, type: 'u8', sync: true });
+  const layer = world.addLayer<Uint8Array>({ id: POLLUTION_LAYER, type: 'u8', sync: 'demand' });
   let average = 0;
   let field = new Float32Array(0);
   let a = new Float32Array(0);

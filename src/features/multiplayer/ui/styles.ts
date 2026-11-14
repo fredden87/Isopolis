@@ -18,4 +18,8 @@ export const MULTIPLAYER_CSS = `
 .mp-cursor { position: absolute; transform: translate(-50%, -50%); pointer-events: none; }
 .mp-cursor-mark { width: 22px; height: 12px; border: 2px solid; border-radius: 50%; margin: 0 auto; background: rgba(255,255,255,0.12); }
 .mp-cursor-label { margin-top: 2px; padding: 1px 6px; border-radius: 8px; font-size: 11px; color: #111; white-space: nowrap; text-align: center; }
+.mp-ghosts { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.mp-ghost { position: absolute; left: 0; top: 0; width: 1px; height: 1px; transform-origin: 0 0; background: var(--mp-ghost, #999); opacity: 0.45; pointer-events: none; animation: mp-ghost-pulse 1.1s ease-in-out infinite alternate; }
+@keyframes mp-ghost-pulse { from { opacity: 0.3; } to { opacity: 0.6; } }
+@media (prefers-reduced-motion: reduce) { .mp-ghost { animation: none; } }
 `;

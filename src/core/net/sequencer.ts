@@ -1,22 +1,30 @@
 /**
- * The sequencer (docs/MULTIPLAYER_PLAN.md step 1.4): the one place that decides on which tick
- * each player command runs, and how far every simulation may run. It owns wall-clock pacing,
- * which used to live in the worker's loop.
+ * The sequencer: the one place that decides on which tick each command runs and how far the
+ * simulation may run (wall-clock pacing at the chosen speed). Single player runs it in the main
+ * thread (`LoopbackSession`); the city server runs one in each city's worker (server/simWorker.ts),
+ * where it orders every player's commands. It began as the lockstep sequencer of
+ * docs/MULTIPLAYER_PLAN.md; the city server (docs/MULTIPLAYER_SERVER_PLAN.md) keeps only the pacing.
  *
- * Invariants that make every follower compute the same city:
- *  - followers never run past `upTo`, and every command is stamped with a tick >= `upTo`, so a
- *    command can never reach a follower after its tick has passed;
- *  - frames are delivered to every follower in the same order;
- *  - a paused follower applies queued commands at once (see SimHost), and all followers pause at
- *    the same tick, so commands sent while paused take effect at once and identically.
+ * Invariants:
+ *  - the simulation never runs past `upTo`, and every command is stamped with a tick >= `upTo`, so
+ *    a command never arrives after its tick has passed;
+ *  - a paused simulation applies queued commands at once (see SimHost).
  *
- * The sequencer runs no simulation. It learns the game's speed and founding from reports of
- * one follower it trusts for pacing (the host's own), and from the speed commands it stamps.
+ * The sequencer runs no simulation. It learns the game's speed and founding from the simulation's
+ * reports, and from the speed commands it stamps.
  */
 import { CoreCommands } from '../sim/contracts';
 import { SPEEDS } from '../tick/clock';
 import type { FrameCmd, FrameMsg } from '../worker/protocol';
-import type { Intent } from './protocol';
+
+/** A command to stamp. `seq` is the sender's own number; its result comes back under it. */
+export interface Intent {
+  /** Player id (0 in single player; the actor on the city server). */
+  player: number;
+  seq: number;
+  name: string;
+  payload: unknown;
+}
 
 export interface SequencerOptions {
   /** Delivers a frame to every follower, in order. */
@@ -53,8 +61,6 @@ const MAX_DT_MS = 250;
 const MAX_STEP = 100000;
 
 export class Sequencer {
-  /** Ticks between the frame limit and a command's tick (multiplayer input delay; 0 in single player). */
-  inputDelay = 0;
   private upTo = 0;
   private seq = 0;
   private speed = 0;
@@ -71,12 +77,7 @@ export class Sequencer {
   private interval = 16;
   private tickMs = 0.5;
 
-  constructor(private opts: SequencerOptions) {}
-
-  /** Sends future frames (and refusals) elsewhere: a single-player game becomes a hosted one. */
-  retarget(emit: (frame: FrameMsg) => void, reject?: (intent: Intent, error: string) => void): void {
-    this.opts = { ...this.opts, emit, reject: reject ?? this.opts.reject };
-  }
+  constructor(private readonly opts: SequencerOptions) {}
 
   /** The frame limit: the highest tick any follower may run to. */
   get limit(): number {
@@ -108,7 +109,7 @@ export class Sequencer {
       this.opts.reject?.(intent, 'Found the city first');
       return null;
     }
-    const tick = this.upTo + (this.running ? this.inputDelay : 0);
+    const tick = this.upTo;
     const cmd: FrameCmd = { tick, player: intent.player, seq: intent.seq, name: intent.name, payload: intent.payload };
     if (intent.name === CoreCommands.Found.name) this.foundPending = true;
     if (intent.name === CoreCommands.SetSpeed.name) {
@@ -211,35 +212,6 @@ export class Sequencer {
     const backlog = this.backlog;
     this.backlog = [];
     for (const intent of backlog) this.submit(intent);
-  }
-
-  // ------------------------------------------------------------ relay (phase 4.3)
-
-  /**
-   * Relay pacing: raises the frame limit to `upTo` (at most `maxStep` above the current limit)
-   * and emits a frame. The relay runs no wall clock of its own; its clock client asks for ticks.
-   * Ignored while held, and when it would not raise the limit. Returns true when a frame went out.
-   */
-  extendTo(upTo: number, maxStep = 20000): boolean {
-    if (this.held || !Number.isFinite(upTo)) return false;
-    const target = Math.min(Math.floor(upTo), this.upTo + maxStep);
-    if (target <= this.upTo) return false;
-    this.upTo = target;
-    this.send([]);
-    return true;
-  }
-
-  /**
-   * A pacer (the clock client's local sequencer, which never sends frames to followers) learns
-   * the relay's limit from the frames it receives. Never lowers the limit.
-   */
-  observe(upTo: number): void {
-    if (Number.isFinite(upTo) && upTo > this.upTo) this.upTo = Math.floor(upTo);
-  }
-
-  /** Numbers future frames after `frame` (a relay that continues from a snapshot or its log). */
-  continueFrom(frame: number): void {
-    if (Number.isFinite(frame) && frame > this.seq) this.seq = Math.floor(frame);
   }
 
   private send(cmds: FrameCmd[]): void {

@@ -19,9 +19,9 @@
 import { fail, ok, type CommandResult } from '../bus/commands';
 import { allocLayer } from '../grid/layers';
 import { CoreCommands, CoreEvents, CoreModels } from '../sim/contracts';
-import type { SimCore, VolatileState } from '../sim/simCore';
+import type { SimCore } from '../sim/simCore';
 import { SPEEDS } from '../tick/clock';
-import type { DiffMsg, FollowerSnapshot, FrameCmd, LayerPatch, SimState, SnapshotMsg, ToClient, ToSim } from './protocol';
+import type { DiffMsg, FrameCmd, LayerPatch, SimState, SnapshotMsg, ToClient, ToSim } from './protocol';
 
 export type PostFn = (msg: ToClient, transfer: Transferable[]) => void;
 
@@ -29,20 +29,22 @@ export type PostFn = (msg: ToClient, transfer: Transferable[]) => void;
 const SLICE_MS = 11;
 const SLICE_TICKS = 96;
 const FLUSH_INTERVAL_MS = 66;
-const RECENT_KEPT = 64;
 
 export class SimHost {
   speed = 0;
   /** Player id whose frame command results this host reports (0 in single player). */
   player = 0;
+  /**
+   * Report the results of every player's frame commands, each with its player (the city server's
+   * host: one simulation serves every player). Off in the browser.
+   */
+  reportAll = false;
   private upTo = 0;
   private frameSeq = 0;
   private late = 0;
   /** Commands waiting for their tick, ordered by tick, then by arrival. */
   private queue: FrameCmd[] = [];
-  private results: Array<{ id: number; result: CommandResult<unknown> }> = [];
-  /** The latest applied commands of every player (see FollowerSnapshot.recent). */
-  private recent: Array<{ player: number; seq: number; result: CommandResult<unknown> }> = [];
+  private results: Array<{ id: number; result: CommandResult<unknown>; player?: number }> = [];
   private lastFlush = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private trailing: ReturnType<typeof setTimeout> | null = null;
@@ -59,12 +61,7 @@ export class SimHost {
   private tickMs = 0.5;
   private pumping = false;
   private again = false;
-  /** While a snapshot loads, the old queue is replaced, not failed. */
-  private loading = false;
   private heartbeat: ReturnType<typeof setTimeout> | null = null;
-  /** Multiplayer: post per-slice hashes at month starts. */
-  private hashes = false;
-  private hashDue = false;
 
   constructor(
     readonly sim: SimCore,
@@ -78,14 +75,11 @@ export class SimHost {
       if (reason === 'undo') return;
       this.snapshotReason = reason;
       // The city was replaced: commands sequenced for the old one never run.
-      if (!this.loading) this.dropQueue('The city was replaced before this command ran');
+      this.dropQueue('The city was replaced before this command ran');
       this.upTo = sim.clock.tick;
       // Frames of the old city are over.
       this.unfinished = [];
       this.doneFrame = this.frameSeq;
-    });
-    sim.events.on(CoreEvents.MonthStarted, () => {
-      if (this.hashes) this.hashDue = true;
     });
     sim.commands.handle(CoreCommands.SetSpeed, ({ speed }) => {
       this.speed = Math.max(0, Math.min(SPEEDS.length - 1, Math.floor(speed)));
@@ -97,22 +91,8 @@ export class SimHost {
   receive(msg: ToSim): void {
     if (msg.t === 'hello') {
       if (msg.player !== undefined) this.player = msg.player;
-      if (msg.hashes !== undefined) this.hashes = msg.hashes;
       this.snapshotReason = 'init';
       this.flush(true);
-      return;
-    }
-    if (msg.t === 'net') {
-      this.player = msg.player;
-      this.hashes = msg.hashes;
-      return;
-    }
-    if (msg.t === 'snapshotReq') {
-      this.post({ t: 'netSnapshot', id: msg.id, snapshot: this.snapshot() }, []);
-      return;
-    }
-    if (msg.t === 'loadSnapshot') {
-      this.loadSnapshot(msg.snapshot, msg.reason);
       return;
     }
     if (msg.t === 'frame') {
@@ -124,9 +104,10 @@ export class SimHost {
       return;
     }
     // Local and host commands run at once, outside the frame stream.
-    const result = this.sim.commands.executeByName(msg.name, msg.payload, 'player', this.player);
+    const actor = msg.player ?? this.player;
+    const result = this.sim.commands.executeByName(msg.name, msg.payload, 'player', actor);
     this.flush(true);
-    this.post({ t: 'result', id: msg.id, result }, []);
+    this.post(this.reportAll ? { t: 'result', id: msg.id, result, player: actor } : { t: 'result', id: msg.id, result }, []);
   }
 
   /** True while ticks may run: a speed above zero and a founded city. */
@@ -142,7 +123,7 @@ export class SimHost {
   }
 
   private dropQueue(reason: string): void {
-    for (const c of this.queue) if (c.player === this.player) this.results.push({ id: c.seq, result: fail(reason) });
+    for (const c of this.queue) if (this.reportAll || c.player === this.player) this.results.push({ id: c.seq, result: fail(reason), player: c.player });
     this.queue = [];
   }
 
@@ -160,73 +141,8 @@ export class SimHost {
     this.sim.logCommand(c.name, c.payload, c.player);
     if (c.name === CoreCommands.SetSpeed.name) this.speedCmds++;
     const result = this.sim.commands.executeByName(c.name, c.payload, 'player', c.player);
-    if (c.player === this.player) this.results.push({ id: c.seq, result });
-    this.recent.push({ player: c.player, seq: c.seq, result });
-    if (this.recent.length > RECENT_KEPT) this.recent.shift();
-    this.reportHash();
+    if (this.reportAll || c.player === this.player) this.results.push({ id: c.seq, result, player: c.player });
     return true;
-  }
-
-  /** Posts the per-slice hashes when a month started since the last report (multiplayer). */
-  private reportHash(): void {
-    if (!this.hashDue) return;
-    this.hashDue = false;
-    this.post({ t: 'hashAt', tick: this.sim.clock.tick, slices: this.sim.hashBySlice() }, []);
-  }
-
-  /** Everything another follower needs to continue from exactly this point. */
-  snapshot(): FollowerSnapshot {
-    return {
-      tick: this.sim.clock.tick,
-      save: this.sim.save(),
-      extra: {
-        speed: this.speed,
-        upTo: this.upTo,
-        frame: this.frameSeq,
-        queue: structuredClone(this.queue),
-        volatile: this.sim.saveVolatile(),
-        recent: structuredClone(this.recent),
-        speedCmds: this.speedCmds,
-      },
-    };
-  }
-
-  /** Replaces this simulation with another follower's snapshot (join, resync). */
-  loadSnapshot(snap: FollowerSnapshot, reason: 'join' | 'resync' = 'resync'): void {
-    const oldOwn = this.queue.filter((c) => c.player === this.player).map((c) => c.seq);
-    this.loading = true;
-    try {
-      this.sim.load(snap.save);
-    } catch (err) {
-      console.error('Could not load the session snapshot', err);
-      return;
-    } finally {
-      this.loading = false;
-    }
-    // The load dropped the old queue (CoreEvents.Rebuild); the snapshot's own queue replaces it.
-    this.sim.loadVolatile(snap.extra.volatile as VolatileState);
-    this.speed = snap.extra.speed;
-    this.upTo = snap.extra.upTo;
-    this.frameSeq = snap.extra.frame;
-    this.doneFrame = snap.extra.frame;
-    this.unfinished = [];
-    this.queue = structuredClone(snap.extra.queue);
-    this.recent = structuredClone(snap.extra.recent ?? []);
-    this.speedCmds = snap.extra.speedCmds ?? 0;
-    // Our commands that were waiting and are neither in the snapshot's queue nor done in it never run.
-    const carried = new Set(this.queue.filter((c) => c.player === this.player).map((c) => c.seq));
-    const done = new Set(this.recent.filter((r) => r.player === this.player).map((r) => r.seq));
-    for (const seq of oldOwn) {
-      if (!carried.has(seq) && !(reason === 'resync' && done.has(seq))) this.results.push({ id: seq, result: fail('The game was resynchronised before this command ran') });
-    }
-    // Our own commands that the snapshot already contains: report how they went. (Not on a join:
-    // a player who rejoins has a new page whose command numbers start again.)
-    if (reason === 'resync') for (const r of this.recent) if (r.player === this.player) this.results.push({ id: r.seq, result: r.result });
-    this.hashDue = false;
-    // A join shows a new city (camera to the centre); a resync keeps the player's view.
-    this.snapshotReason = reason === 'join' ? 'load' : 'sync';
-    this.flush(true);
-    this.pump();
   }
 
   /** Runs due commands and ticks up to the frame limit, in slices so new messages get read. */
@@ -266,7 +182,6 @@ export class SimHost {
       }
       this.sim.tick();
       ran++;
-      this.reportHash();
     }
     if (ran > 0) this.measure(t0, ran);
     this.updateDone();
@@ -386,7 +301,7 @@ export class SimHost {
     this.send();
     const results = this.results;
     this.results = [];
-    for (const r of results) this.post({ t: 'result', id: r.id, result: r.result }, []);
+    for (const r of results) this.post(this.reportAll ? { t: 'result', id: r.id, result: r.result, player: r.player } : { t: 'result', id: r.id, result: r.result }, []);
   }
 
   private send(): void {
@@ -396,8 +311,10 @@ export class SimHost {
       const reason = this.snapshotReason;
       this.snapshotReason = null;
       const layers: LayerPatch[] = [];
+      const classes: Record<string, 'slow' | 'demand'> = {};
       for (const layer of sim.world.layers.values()) {
         if (!layer.spec.sync) continue;
+        if (typeof layer.spec.sync === 'string') classes[layer.id] = layer.spec.sync;
         layer.takeDirty();
         const copy = layer.data.slice();
         transfer.push(copy.buffer as ArrayBuffer);
@@ -407,7 +324,7 @@ export class SimHost {
       const structures = [...sim.structures.all()].map((s) => ({ ...s }));
       const events = this.pendingEvents;
       this.pendingEvents = [];
-      this.post({ t: 'snapshot', reason, state: this.state(), layers, structures, models: sim.models.all() }, transfer);
+      this.post({ t: 'snapshot', reason, state: this.state(), layers, structures, models: sim.models.all(), classes }, transfer);
       if (events.length) {
         this.post({ t: 'diff', state: this.state(), layers: [], structures: null, models: [], events }, []);
       }

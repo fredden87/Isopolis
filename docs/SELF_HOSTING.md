@@ -1,161 +1,110 @@
-# Self-hosting the multiplayer relay
+# Running the Isopolis city server
 
-Isopolis multiplayer works peer-to-peer by default: the host's browser orders everyone's commands,
-and the shared city lives on the host's machine. The **relay** (phase 4 of
-`docs/MULTIPLAYER_PLAN.md`) is an optional small Node.js server you run yourself, on a home server,
-a VPS or a Raspberry Pi. With it:
+Multiplayer runs on the **city server** (docs/MULTIPLAYER_SERVER_PLAN.md): the game's own
+`vite preview` (or `vite dev`) process. One Node process on one HTTP port serves:
 
-- the city stays online when the host closes the tab: friends keep playing, and anyone with the
-  invite link can come back later, even when nobody else is online and after the relay restarted;
-- nobody needs a WebRTC connection to anybody else (no NAT or TURN trouble): every player talks to
-  the relay over one WebSocket.
+| What | Where |
+|---|---|
+| the game itself | `/` (the built `dist/`) |
+| the server's health and its cities (JSON) | `GET /mp/health`, `GET /mp/health?city=<id>` |
+| a new city from a player's save, an owner's load or download | `POST /mp/cities`, `POST /mp/cities/<id>/load`, `GET /mp/cities/<id>/save` |
+| the game connection over a WebSocket | `/mp` |
+| WebRTC signalling (geckos.io) | `/.wrtc/v2/…` |
+| WebRTC data (UDP) | a UDP port of its own, straight to the machine's address (below) |
 
-The relay runs the **sequencer only**: it stamps commands with the tick they run on and forwards
-them, stores the latest snapshot plus the commands since, and checks the players' state hashes. It
-never runs the simulation, so it needs almost no CPU. While nobody plays it runs no timers.
+Each city runs its simulation in a worker thread (`dist-server/simWorker.mjs`) and is saved to
+`<data dir>/cities/<id>.json` (the same format as File ▸ Save) plus `<id>.meta.json` (owner,
+players, options). Single player needs none of this: the built `dist/` works from any static host,
+and its Multiplayer menu then says the city server is unreachable.
 
-## Running it with Node
+## Start it
 
-Node.js 22 or later.
+Node 22.12 or later (24 is used here).
 
 ```sh
-cd server
 npm ci
-npm run build          # bundles src/main.ts (and the game's sequencer) into dist/server.js
-npm start              # = node dist/server.js
+npm run build                        # dist/ (the game) and dist-server/ (the city server)
+npx vite preview --host 0.0.0.0      # the game and the server on port 4173
 ```
 
-For a machine that only runs the relay, copy `server/package.json`, `server/package-lock.json`
-and `server/dist/` there and run `npm ci --omit=dev` (the only runtime dependency is `ws`).
+`npm run build` must run after every update: the server accepts pages of its own build only (an
+older page is told to reload). `npm run dev` runs the server too (it rebuilds `dist-server/` when it
+starts; restart it to run changed server code).
 
-`GET /health` answers `Isopolis relay: ok`, for monitoring.
+The server saves every city once an in-game month (at most once a second of wall time: at Warp a month lasts milliseconds), when a
+city has been empty for 5 minutes (its worker then stops; it starts again on the next visit), and
+when the process gets SIGTERM or SIGINT (a service stop, Ctrl+C). A city's worker that crashes
+restarts from the latest save; one that crashes three times before it ever ran gives up.
 
-## Settings
+## Environment variables
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PORT` | `8787` | TCP port to listen on |
-| `HOST` | `0.0.0.0` | Address to listen on (`127.0.0.1` behind a reverse proxy on the same machine) |
-| `DATA_DIR` | `./data` | Where rooms are stored, one JSON file each in `DATA_DIR/rooms/` |
-| `MAX_ROOMS` | `200` | Most rooms stored at once; creating another is refused |
-| `MAX_MESSAGE_BYTES` | `8388608` (8 MB) | Largest message accepted. A snapshot of a 256×256 city is about 0.3 MB |
+| `ISOPOLIS_MP_DATA_DIR` | `server/data` | Where cities are saved (`cities/` inside it). |
+| `ISOPOLIS_MP_MAX_CITIES` | `12` | Cities whose simulation runs at once (idle cities do not count). |
+| `ISOPOLIS_ALLOWED_HOSTS` | (none) | Extra host names pages may use, comma separated, for example the tailnet name `mybox.tail1234.ts.net`. A leading `.` allows a domain and its subdomains; `*` allows any. `localhost` and IP addresses are always allowed. The WebSocket, the signalling and the city uploads refuse any other Host or Origin (DNS rebinding). Vite's own `preview.allowedHosts` also counts. |
+| `ISOPOLIS_MP_GECKOS` | on | `0` turns WebRTC off: every player uses the WebSocket. |
+| `ISOPOLIS_MP_UDP_PORT_MIN`, `ISOPOLIS_MP_UDP_PORT_MAX` | the OS picks | The UDP port range of WebRTC (both or neither, 1025–65535). Pin one port to open it in a firewall: `ISOPOLIS_MP_UDP_PORT_MIN=5183 ISOPOLIS_MP_UDP_PORT_MAX=5183` (gta2-web uses 5181 on this machine). |
+| `ISOPOLIS_MP_UDP_ANNOUNCE` | (none) | Extra IPv4 addresses offered to browsers as `typ host` candidates, comma separated: the machine's Tailscale IP and LAN IP. Needed when the machine has many interfaces (libjuice gathers only about nine) or when the address browsers reach is not one of its own (WSL2, a forwarded port). |
+| `ISOPOLIS_MP_UDP_BIND` | all addresses | The address the UDP socket binds to. |
+| `ISOPOLIS_MP_ICE_SERVERS` | (none) | JSON list of ICE servers for the server's side of WebRTC, for internet play: `[{"urls":"stun:stun.example.org:3478"},{"urls":"turn:turn.example.org:3478","username":"u","credential":"p"}]`. TURN credentials are folded into the URL (`turn:u:p@host`), because geckos.io passes only URLs on. |
 
-Fixed limits: 8 players per room, 300 messages per second per connection on average (bursts of
-600), a WebSocket ping every 30 s. A connection that floods, sends a message that is too large or
-does not answer the challenge correctly is closed. Rooms without activity for 30 days are deleted
-when the relay starts.
+Players can force the WebSocket with `?mptransport=ws` in the page address, and simulate a bad
+network with `?mplatency=80&mpjitter=20&mploss=0.1` (milliseconds, and a share of lost datagrams).
 
-## Docker
+## On a tailnet (the usual setup)
 
-The image bundles the game's sequencer, so build it from the repository root:
+`tailscale serve` gives the game an HTTPS address on the tailnet, but it proxies TCP only. The page,
+`/mp/health`, the signalling and the WebSocket go through it; WebRTC's UDP goes straight to the
+machine's Tailscale address. So:
 
-```sh
-docker build -f server/Dockerfile -t isopolis-relay .
-docker run -d --name isopolis-relay --restart unless-stopped \
-  -p 127.0.0.1:8787:8787 -v isopolis-data:/data isopolis-relay
-```
+1. Serve the preview port over HTTPS, for example `tailscale serve --bg --https=8446 http://127.0.0.1:5182`.
+2. Start the server on that port with the tailnet name allowed and the UDP port pinned and announced:
 
-Rooms are in the `isopolis-data` volume (`DATA_DIR=/data` in the image).
+   ```sh
+   ISOPOLIS_ALLOWED_HOSTS=mybox.tail1234.ts.net \
+   ISOPOLIS_MP_UDP_PORT_MIN=5183 ISOPOLIS_MP_UDP_PORT_MAX=5183 \
+   ISOPOLIS_MP_UDP_ANNOUNCE=100.x.y.z,192.168.1.20 \
+   npx vite preview --host 0.0.0.0 --port 5182
+   ```
 
-## systemd
+   With the `/build-deploy` skill these go on the `ENV=` line of its state file, as gta2-web does:
+   `ENV=ISOPOLIS_ALLOWED_HOSTS=mybox.tail1234.ts.net ISOPOLIS_MP_UDP_PORT_MIN=5183 ISOPOLIS_MP_UDP_PORT_MAX=5183 ISOPOLIS_MP_UDP_ANNOUNCE=<tailscale ip>,<lan ip>`.
+3. Open UDP 5183 in the machine's firewall. **Under WSL2** the Windows side needs it too (in an
+   administrator PowerShell; with mirrored networking the Hyper-V firewall applies):
 
-`server/isopolis-relay.service` is an example unit. Install the relay in `/opt/isopolis-relay`
-(`dist/`, `package.json`, `package-lock.json`, then `npm ci --omit=dev`), create a system user
-`isopolis`, and:
+   ```powershell
+   New-NetFirewallRule -DisplayName "Isopolis WebRTC UDP 5183" -Direction Inbound -Protocol UDP -LocalPort 5183 -Action Allow
+   Set-NetFirewallHyperVVMSetting -Name '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -DefaultInboundAction Allow
+   ```
 
-```sh
-sudo cp server/isopolis-relay.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now isopolis-relay
-journalctl -u isopolis-relay -f
-```
+   (The second line allows inbound traffic to WSL2 in general; to allow only this port use
+   `New-NetFirewallHyperVRule -Name IsopolisUdp -DisplayName "Isopolis UDP" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol UDP -LocalPorts 5183`.)
+   WSL2's default NAT networking cannot forward inbound UDP (`netsh interface portproxy` is TCP
+   only): use mirrored networking (`networkingMode=mirrored` under `[wsl2]` in
+   `%UserProfile%\.wslconfig`, then `wsl --shutdown`), so the Windows addresses are WSL's own.
 
-The unit keeps rooms in `/var/lib/isopolis-relay` (`StateDirectory`). On `SIGTERM` (a stop or
-restart) the relay writes every room before it exits.
+If UDP cannot get through, nothing breaks: a page that has no data channel within 7 seconds falls
+back to the WebSocket and says so in a toast; the status bar badge shows "WebSocket".
 
-## TLS behind a reverse proxy
+## On a LAN
 
-A game served over `https` may only open `wss://` sockets, and the relay's room access uses
-WebCrypto, which browsers offer only on secure pages (`https`, or `localhost`). So put the relay
-behind a reverse proxy that terminates TLS. With [Caddy](https://caddyserver.com), which gets
-certificates by itself, a `Caddyfile` is:
+`npx vite preview --host 0.0.0.0` and open `http://<lan ip>:4173/` on the other machines (IP
+addresses are always allowed hosts). WebRTC works on the LAN without settings; pin and open the UDP
+port as above if the machine has a firewall.
 
-```
-relay.example.org {
-	reverse_proxy 127.0.0.1:8787
-}
-```
+## Over the internet
 
-Caddy passes WebSocket upgrades through without further settings. Other proxies (nginx, Traefik)
-work as well; with nginx, forward the `Upgrade` and `Connection` headers and raise
-`proxy_read_timeout` above the 30 s ping interval.
+Forward the TCP port (or put the HTTPS address behind a reverse proxy that passes WebSocket
+upgrades) and the pinned UDP port to the machine, and announce the public IPv4 address in
+`ISOPOLIS_MP_UDP_ANNOUNCE` (or give the server a STUN server in `ISOPOLIS_MP_ICE_SERVERS` so it learns
+it). Add the public host name to `ISOPOLIS_ALLOWED_HOSTS`. Anyone with an invite link can join a
+city; a city's id is 128 random bits, and its owner rights are a token kept in the owner's browser.
 
-## Building the game for your relay
+## Limits
 
-The relay is chosen when the game is built:
-
-```sh
-VITE_RELAY_URL=wss://relay.example.org npm run build
-```
-
-and `dist/` is served as usual (any static host). With `VITE_RELAY_URL` set, **Multiplayer ▸ Play
-with friends…** offers "Relay server" next to peer-to-peer (still the default). Invite links of a
-relay room carry `&transport=relay`. A build without the variable has no relay option at all.
-
-For a quick local try: `npm --prefix server run build && PORT=8787 npm --prefix server start`, then
-`VITE_RELAY_URL=ws://127.0.0.1:8787 npm run build && npx vite preview`.
-
-## A TURN server for peer-to-peer games
-
-Without the relay, players connect directly over WebRTC. Behind strict firewalls that can fail;
-a TURN server (for example a self-hosted coturn) relays the connection then. Add it when building
-the game:
-
-```sh
-VITE_TURN_URLS="turn:turn.example.org:3478,turns:turn.example.org:5349" \
-VITE_TURN_USERNAME=isopolis VITE_TURN_CREDENTIAL=secret npm run build
-```
-
-The relay server above is the other way around strict networks: it needs only an outgoing
-WebSocket.
-
-## Backups
-
-Everything the relay keeps is in `DATA_DIR/rooms/<roomId>.json`: the latest snapshot of the city,
-the commands since, the players' names, colours, roles and rejoin tokens, the room options, the password verifier
-and timestamps. Files are written atomically (a temporary file, then a rename), so copying the
-folder at any time gives consistent files; a busy room is written at most every 2 seconds. Back the
-folder up like any other data (`rsync`, `restic`, a volume snapshot). To restore, stop the relay,
-put the files back and start it.
-
-## What the operator can and cannot see
-
-Friends-only trust, as in the plan:
-
-- **Cannot see the password.** It stays in the invite link's `#fragment`, which the browser never
-  sends to any server. The browser derives `key = SHA-256(password)` and the verifier
-  `keyHash = SHA-256(key)`; the room's creator registers the verifier, and every player proves
-  they know it by answering the relay's random challenge with `HMAC-SHA256(keyHash, nonce)`.
-- **Can see the city and play in it.** The relay stores the verifier, which is all a player needs
-  to answer the challenge, so whoever runs the relay (or reads its data folder) could join any room
-  on it. Snapshots, commands, chat, player names and cursor positions pass through the relay and
-  the snapshots are stored in plain JSON. Run the relay only for people who trust you, and use it
-  only with an operator you trust.
-- **Sees connection metadata**: IP addresses (or the proxy's), times, message counts.
-
-The relay checks only that messages are well formed and that the sender's role allows them (the
-same rules as a hosting player); there is no anti-cheat.
-
-## How it works (short)
-
-- A room has a random 128-bit id and lives in memory while someone is connected; otherwise it is
-  on disk and loaded on demand.
-- The first online player is the room's **clock**: it paces the game (the relay has no timers),
-  answers snapshot requests from its own simulation (joins, resyncs, and once a game year so the
-  stored city stays recent), and sends its month hashes, which every other player is checked
-  against. When the clock leaves, the next online player takes over.
-- A join while a clock is online gets a fresh snapshot from it; a join with nobody online gets the
-  stored snapshot and every command since, which replay to exactly the same city.
-- The room's creator is its host (player 0): only the host can start a new game or load a save.
-  The relay then stops stamping, the host's browser replaces the city and uploads it, and every
-  other player is resynced to it.
+16 players per city (more can watch in a queue of 8 and are let in when a place frees), 4 per
+address, 64 WebSocket connections and 64 WebRTC connections in all; frames of at most 64 KB from a
+client, token buckets for frames, bytes, commands (20/s), chat lines and joins; a client that keeps
+going over a limit is disconnected. Every command is checked by the server (role, the city's
+options, and a payload validator per command) before it reaches the simulation.

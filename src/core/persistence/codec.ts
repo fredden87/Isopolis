@@ -69,7 +69,14 @@ export function encodeArray(data: LayerData): EncodedArray {
   return { $ta: type, n: data.length, rle: toBase64(rleEncode(bytes)) };
 }
 
+/** Most elements an encoded array may have (far above any save's; a damaged or hostile file cannot exhaust memory). */
+const MAX_ARRAY = 1 << 22;
+const ARRAY_TYPES = new Set(['u8', 'u16', 'i16', 'i32', 'f32']);
+
 export function decodeArray(enc: EncodedArray): LayerData {
+  if (!ARRAY_TYPES.has(enc.$ta) || !Number.isInteger(enc.n) || enc.n < 0 || enc.n > MAX_ARRAY || typeof enc.rle !== 'string') {
+    throw new Error('Save file is damaged (array header)');
+  }
   const out = allocLayer(enc.$ta, enc.n);
   const bytes = rleDecode(fromBase64(enc.rle), out.byteLength);
   new Uint8Array(out.buffer).set(bytes);

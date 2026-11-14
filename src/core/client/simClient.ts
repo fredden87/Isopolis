@@ -1,5 +1,5 @@
 /** Client-side connection to the simulation: commands out; world mirror, read models and events in. */
-import { commandNet, type CommandDef, type CommandResult } from '../bus/commands';
+import { commandNet, fail, type CommandDef, type CommandResult } from '../bus/commands';
 import { EventBus } from '../bus/events';
 import type { ModelDef } from '../bus/queries';
 import { LoopbackSession, type SessionPort } from '../net/session';
@@ -56,6 +56,13 @@ export class ClientModels {
   }
 }
 
+/** A command sent to the simulation (or the city server) and not answered yet. */
+export interface PendingCommand {
+  id: number;
+  name: string;
+  payload: unknown;
+}
+
 export class SimClient {
   readonly world = new ClientWorld();
   /** Client bus: forwarded simulation events plus client-only events. */
@@ -68,6 +75,9 @@ export class SimClient {
   /** Command numbers start at a random point, so a reloaded page never reuses an earlier page's numbers. */
   private nextId = 1 + Math.floor(Math.random() * 1e9);
   private pending = new Map<number, (r: CommandResult<unknown>) => void>();
+  /** Replicated and host commands waiting for their results (the optimistic ghost, step 2.8). */
+  private waiting = new Map<number, PendingCommand>();
+  private pendingListeners: Array<(pending: readonly PendingCommand[]) => void> = [];
   private stateListeners: Array<(s: SimState, prev: SimState) => void> = [];
   private snapshotListeners: Array<(reason: SnapshotMsg['reason']) => void> = [];
   private resolveReady: () => void = () => undefined;
@@ -75,14 +85,14 @@ export class SimClient {
   /** The session this client plays in (a loopback sequencer in single player). */
   session: SessionPort;
 
-  constructor(
-    private readonly conn: SimConnection,
-    opts: { session?: SessionPort } = {},
-  ) {
+  private conn: SimConnection;
+
+  constructor(conn: SimConnection, opts: { session?: SessionPort } = {}) {
+    this.conn = conn;
     this.ready = new Promise((resolve) => (this.resolveReady = resolve));
     this.session = opts.session ?? new LoopbackSession();
     this.session.attach({
-      post: (msg) => conn.post(msg),
+      post: (msg) => this.conn.post(msg),
       resolve: (id, result) => this.settle(id, result),
       state: () => this.state,
     });
@@ -100,6 +110,10 @@ export class SimClient {
     return new Promise((resolve) => {
       this.pending.set(id, resolve as (r: CommandResult<unknown>) => void);
       const net = commandNet(def.name);
+      if (net !== 'local' && this.pendingListeners.length > 0) {
+        this.waiting.set(id, { id, name: def.name, payload });
+        this.firePending();
+      }
       if (net === 'local') this.conn.post({ t: 'cmd', id, name: def.name, payload });
       else if (net === 'host') this.session.runHost(id, def.name, payload);
       else this.session.submit(id, def.name, payload);
@@ -107,20 +121,46 @@ export class SimClient {
   }
 
   /**
-   * Moves this client into another session (hosting a game takes over the single-player
-   * sequencer). The simulation is told its new player id.
+   * Replaces the simulation connection and the session (joining a city on the city server from a
+   * single-player game, docs/MULTIPLAYER_SERVER_PLAN.md step 1.5): the local worker stops, and the
+   * server's first snapshot replaces the world. Commands still waiting on the old simulation fail.
    */
-  useSession(session: SessionPort, opts: { hashes: boolean }): void {
+  useConnection(conn: SimConnection, session: SessionPort): void {
+    const old = this.conn;
+    const oldSession = this.session;
+    this.conn = conn;
     this.session = session;
     session.attach({
       post: (msg) => this.conn.post(msg),
       resolve: (id, result) => this.settle(id, result),
       state: () => this.state,
     });
-    this.conn.post({ t: 'net', player: session.player, hashes: opts.hashes });
+    conn.onMessage = (msg) => this.receive(msg);
+    old.onMessage = null;
+    oldSession.close();
+    old.close();
+    for (const id of [...this.pending.keys()]) this.settle(id, fail('The city was replaced'));
+  }
+
+  /**
+   * Fires with every replicated or host command that is waiting for its result, whenever that list
+   * changes (the optimistic ghost of a placement on the city server, step 2.8).
+   */
+  onPending(fn: (pending: readonly PendingCommand[]) => void): () => void {
+    this.pendingListeners.push(fn);
+    return () => {
+      const k = this.pendingListeners.indexOf(fn);
+      if (k >= 0) this.pendingListeners.splice(k, 1);
+    };
+  }
+
+  private firePending(): void {
+    const list = [...this.waiting.values()];
+    for (const fn of [...this.pendingListeners]) fn(list);
   }
 
   private settle(id: number, result: CommandResult<unknown>): void {
+    if (this.waiting.delete(id)) this.firePending();
     this.session.onResult(id, result);
     const fn = this.pending.get(id);
     this.pending.delete(id);
@@ -146,10 +186,6 @@ export class SimClient {
         break;
       case 'diff':
         this.applyDiff(msg);
-        break;
-      case 'netSnapshot':
-      case 'hashAt':
-        this.session.onWorker?.(msg);
         break;
     }
   }

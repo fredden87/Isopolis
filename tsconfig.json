@@ -16,5 +16,5 @@
     "baseUrl": ".",
     "paths": { "@core/*": ["src/core/*"], "@features/*": ["src/features/*"] }
   },
-  "include": ["src", "tests", "vite.config.ts", "vitest.soak.config.ts", "playwright.config.ts"]
+  "include": ["src", "server", "tests", "vite.config.ts", "vitest.soak.config.ts", "playwright.config.ts"]
 }

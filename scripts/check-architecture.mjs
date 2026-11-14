@@ -8,6 +8,9 @@
 //     engines or machines: transcendental Math functions, `**`, Math.random, Date,
 //     performance.now (profiling in scheduler.ts only), Intl and toLocaleString. Use the
 //     helpers in core/sim/detMath.ts instead.
+//  6. The city server (server/, docs/MULTIPLAYER_SERVER_PLAN.md) runs in Node: nothing it reaches,
+//     directly or through src/, may be render, ui or audio code, a slice's client part, Three.js,
+//     or touch the DOM.
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { join, relative, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -143,6 +146,34 @@ for (const file of deterministic) {
       if (b.re.test(line)) problems.push(`${rel}:${k + 1}: simulation code uses ${b.what}`);
     }
   });
+}
+
+// Rule 6: everything the city server reaches.
+const serverDir = join(root, 'server');
+const serverFiles = existsSync(serverDir)
+  ? readdirSync(serverDir)
+      .filter((n) => /\.(ts|mts)$/.test(n) && !/\.d\.m?ts$/.test(n) && n !== 'vite.ts')
+      .map((n) => join(serverDir, n))
+  : [];
+const isClientCode = (rel) => /^src\/core\/(render|ui|audio|client)\//.test(rel) || /^src\/features\/[^/]+\/(ui|render)\//.test(rel) || /^src\/features\/[^/]+\/client\.ts$/.test(rel) || (/^src\/app\//.test(rel) && rel !== 'src/app/simSlices.ts');
+const reached = new Map();
+const queue = serverFiles.map((f) => [f, null]);
+while (queue.length) {
+  const [file, from] = queue.pop();
+  if (reached.has(file)) continue;
+  reached.set(file, from);
+  const rel = posix(relative(root, file));
+  const text = readFileSync(file, 'utf8');
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  if (isClientCode(rel)) problems.push(`${rel}: client code reached by the city server (through ${posix(relative(root, from ?? file))})`);
+  if (/\b(document|window|localStorage|sessionStorage|indexedDB|HTMLElement|requestAnimationFrame)\b\s*[.(]/.test(code) && !/\.test\.ts$/.test(rel)) {
+    problems.push(`${rel}: touches the DOM, and the city server reaches it (through ${posix(relative(root, from ?? file))})`);
+  }
+  for (const spec of importsOf(code.replace(/^\s*import\s+type\b.*$/gm, ''))) {
+    if (spec === 'three' || spec.startsWith('three/')) problems.push(`${rel}: imports Three.js, and the city server reaches it`);
+    const dep = sourceFile(file, spec);
+    if (dep && !reached.has(dep)) queue.push([dep, file]);
+  }
 }
 
 if (problems.length) {

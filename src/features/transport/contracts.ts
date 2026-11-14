@@ -1,5 +1,6 @@
 /** transport slice contract. SPEC.md section 8. */
 import { defineCommand, defineModel, defineQuery } from '@core/bus';
+import { object, oneOf, tileList } from '@core/bus/validate';
 
 /** Surface kind ids (stored in the core `surface` layer). */
 export const SURFACE_ROAD = 10;
@@ -54,9 +55,12 @@ export const TransportQ = defineQuery<TransportQueries>('transport');
 
 export const TransportCommands = {
   /** Builds a network along the dragged tiles. Bridges and tunnels are created automatically. */
-  Build: defineCommand<{ kind: BuildKind; tiles: number[] }, { built: number }>('transport.build', { undoable: true }),
+  Build: defineCommand<{ kind: BuildKind; tiles: number[] }, { built: number }>('transport.build', {
+    undoable: true,
+    validate: object({ kind: oneOf('road', 'highway', 'ramp', 'rail', 'subway'), tiles: tileList() }),
+  }),
   /** Removes subway tubes (bulldozer in underground view). */
-  RemoveSubway: defineCommand<{ tiles: number[] }, { removed: number }>('transport.removeSubway'),
+  RemoveSubway: defineCommand<{ tiles: number[] }, { removed: number }>('transport.removeSubway', { validate: object({ tiles: tileList() }) }),
 };
 
 export interface TransportStats {

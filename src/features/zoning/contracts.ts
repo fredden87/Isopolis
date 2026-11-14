@@ -1,5 +1,6 @@
 /** zoning slice contract. SPEC.md section 11. */
 import { defineCommand, defineModel, defineQuery } from '@core/bus';
+import { int, object, tileList } from '@core/bus/validate';
 
 /** Zone ids stored in the `zoning.zone` layer. */
 export const ZONE_NONE = 0;
@@ -39,9 +40,12 @@ export const ZoningQ = defineQuery<ZoningQueries>('zoning');
 
 export const ZoningCommands = {
   /** Zones the free tiles among `tiles`. */
-  Zone: defineCommand<{ zone: number; tiles: number[] }, { zoned: number }>('zoning.zone', { undoable: true }),
+  Zone: defineCommand<{ zone: number; tiles: number[] }, { zoned: number }>('zoning.zone', {
+    undoable: true,
+    validate: object({ zone: int(ZONE_RES_LIGHT, ZONE_IND_DENSE), tiles: tileList() }),
+  }),
   /** Removes the zone designation from empty tiles (buildings must be bulldozed first). */
-  Dezone: defineCommand<{ tiles: number[] }, { dezoned: number }>('zoning.dezone'),
+  Dezone: defineCommand<{ tiles: number[] }, { dezoned: number }>('zoning.dezone', { validate: object({ tiles: tileList() }) }),
 };
 
 export interface ZoningStats {
