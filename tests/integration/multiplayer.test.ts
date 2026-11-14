@@ -34,7 +34,7 @@ async function until(what: string, cond: () => boolean, ms = 10000): Promise<voi
   }
 }
 
-async function host(hub: MemoryHub, name = 'Mira'): Promise<HostPlayer> {
+async function host(hub: MemoryHub, name = 'Mira', now?: () => number): Promise<HostPlayer> {
   const conn = localConnection(SIM_SLICES);
   const solo = new LoopbackSession();
   const client = new SimClient(conn, { session: solo });
@@ -43,7 +43,7 @@ async function host(hub: MemoryHub, name = 'Mira'): Promise<HostPlayer> {
   await client.exec(CoreCommands.Found, undefined);
   await client.exec(CoreCommands.SetSpeed, { speed: 0 });
   const transport = hub.join('host');
-  const session = new HostSession(transport, solo, name);
+  const session = new HostSession(transport, solo, name, now);
   client.useSession(session, { hashes: true });
   session.start();
   cleanup.push(() => {
@@ -222,6 +222,41 @@ describe('multiplayer sessions (phases 2 and 3)', () => {
     // A guest cannot replace the city.
     const refused = await g.client.exec(CoreCommands.NewGame, { size: 64 });
     expect(refused.ok).toBe(false);
+  }, 60000);
+
+  it('a guest far behind gets a snapshot; the host never waits for it', async () => {
+    const hub = new MemoryHub();
+    let offset = 0;
+    const h = await host(hub, 'Mira', () => performance.now() + offset);
+    const g = await guest(hub, 'Ola');
+    await until('the guest to join', () => g.session.status === 'joined');
+    // A slow machine: the guest's simulation stops reading frames.
+    const held: unknown[] = [];
+    const post = g.conn.post.bind(g.conn);
+    let slow = true;
+    g.conn.post = (msg) => {
+      if (slow && msg.t === 'frame') held.push(msg);
+      else post(msg);
+    };
+    const resynced: string[] = [];
+    g.session.on((e) => {
+      if (e.type !== 'resynced') return;
+      resynced.push(e.reason);
+      slow = false; // the snapshot replaces the backlog it could not read
+    });
+    await h.client.exec(CoreCommands.SetSpeed, { speed: 3 });
+    await new Promise((r) => setTimeout(r, 500));
+    const hostTick = h.conn.sim.clock.tick;
+    expect(hostTick).toBeGreaterThan(5);
+    expect(held.length).toBeGreaterThan(3);
+    // The host keeps going while the guest is stuck...
+    await new Promise((r) => setTimeout(r, 300));
+    expect(h.conn.sim.clock.tick).toBeGreaterThan(hostTick);
+    // ...and 30 s later (the clock jumps) the guest gets a snapshot instead of the backlog.
+    offset = 31000;
+    await until('the catch-up snapshot', () => resynced.includes('behind'), 10000);
+    await settle(h, [g]);
+    expect(g.conn.sim.hash()).toBe(h.conn.sim.hash());
   }, 60000);
 
   it('a viewer sends nothing and builders cannot use host-only commands', async () => {

@@ -22,6 +22,13 @@ export interface SimState {
   upTo: number;
   /** Commands that arrived after their tick had passed (always 0 unless something is wrong). */
   late: number;
+  /**
+   * Speed commands from frames applied so far. The sequencer trusts `speed` only when this
+   * equals the number it has stamped, so a report from before a speed change is not taken for after.
+   */
+  speedCmds: number;
+  /** Average milliseconds of work per tick lately (the sequencer sizes the Warp lead with it). */
+  tickMs: number;
 }
 
 /** One sequenced command: run it when the clock shows `tick` (before tick + 1 runs). */
@@ -102,6 +109,7 @@ export interface FollowerSnapshot {
     volatile: unknown;
     /** Results of the latest commands, so a player resynced from this snapshot learns how theirs went. */
     recent: Array<{ player: number; seq: number; result: CommandResult<unknown> }>;
+    speedCmds: number;
   };
 }
 

@@ -132,7 +132,13 @@ export class HostSession extends Emitter implements MultiplayerSession {
     super();
     from.close();
     this.sequencer = from.sequencer;
-    this.sequencer.retarget((frame) => this.emitFrame(frame));
+    this.sequencer.retarget(
+      (frame) => this.emitFrame(frame),
+      (intent, error) => {
+        if (intent.player === 0) this.client?.resolve(intent.seq, fail(error));
+        else for (const p of this.peers.values()) if (p.player === intent.player) this.transport.send(p.id, { t: 'rejected', seq: intent.seq, error });
+      },
+    );
     this.roster = [{ id: 0, name: cleanName(hostName, 'Host'), color: PLAYER_COLORS[0], role: 'host', online: true }];
     transport.onMessage = (from, msg) => this.receive(from, msg);
     transport.onPeerJoin = () => undefined;
@@ -192,12 +198,15 @@ export class HostSession extends Emitter implements MultiplayerSession {
   onResult(id: number, result: CommandResult<unknown>): void {
     if (id !== this.hostCommand || !this.client) return;
     this.hostCommand = null;
+    // Frames for the new city wait in the history until each guest has its snapshot.
+    const live = [...this.peers.values()].filter((p) => p.live);
+    if (result.ok) for (const p of live) p.resyncing = true;
     this.sequencer.reset(this.client.state());
     // The host replaced the city (new game, load): every guest continues from the new one,
     // which must know the players' names again (a loaded save has its own list).
     if (result.ok) {
       this.announcePlayers();
-      void this.resyncAll('load');
+      void this.resyncAll(live);
     }
   }
 
@@ -239,7 +248,8 @@ export class HostSession extends Emitter implements MultiplayerSession {
     const at = this.now();
     this.history.push({ frame, at });
     while (this.history.length > HISTORY_MIN && at - this.history[0]!.at > HISTORY_MS) this.history.shift();
-    for (const p of this.peers.values()) if (p.live) this.transport.send(p.id, { t: 'frame', frame });
+    // A guest waiting for a resync gets the frames after its snapshot from the history instead.
+    for (const p of this.peers.values()) if (p.live && !p.resyncing) this.transport.send(p.id, { t: 'frame', frame });
     this.client?.post(frame);
   }
 
@@ -410,14 +420,12 @@ export class HostSession extends Emitter implements MultiplayerSession {
     peer.resyncing = false;
   }
 
-  private async resyncAll(reason: 'load'): Promise<void> {
-    const live = [...this.peers.values()].filter((p) => p.live);
+  private async resyncAll(live: Peer[]): Promise<void> {
     if (live.length === 0) return;
-    for (const p of live) p.resyncing = true;
     const snapshot = await this.takeSnapshot();
     for (const p of live) {
       if (this.peers.get(p.id) !== p) continue;
-      this.transport.send(p.id, { t: 'resync', reason, snapshot: this.toNet(snapshot), frame: snapshot.extra.frame });
+      this.transport.send(p.id, { t: 'resync', reason: 'load', snapshot: this.toNet(snapshot), frame: snapshot.extra.frame });
       for (const f of this.framesAfter(snapshot.extra.frame)) this.transport.send(p.id, { t: 'frame', frame: f });
       p.ackFrame = snapshot.extra.frame;
       p.ackAt = this.now();

@@ -58,7 +58,11 @@ export class LoopbackSession implements SessionPort {
   private pumping = false;
 
   constructor(now: () => number = () => performance.now()) {
-    this.sequencer = new Sequencer({ emit: (frame) => this.client?.post(frame), now });
+    this.sequencer = new Sequencer({
+      emit: (frame) => this.client?.post(frame),
+      now,
+      reject: (intent, error) => this.client?.resolve(intent.seq, fail(error)),
+    });
   }
 
   attach(client: ClientPort): void {

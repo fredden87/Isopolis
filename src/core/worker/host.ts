@@ -52,6 +52,13 @@ export class SimHost {
   private perfTicks = 0;
   private perfMs = 0;
   private perfSince = -1;
+  private speedCmds = 0;
+  private tickMs = 0.5;
+  private pumping = false;
+  private again = false;
+  /** While a snapshot loads, the old queue is replaced, not failed. */
+  private loading = false;
+  private heartbeat: ReturnType<typeof setTimeout> | null = null;
   /** Multiplayer: post per-slice hashes at month starts. */
   private hashes = false;
   private hashDue = false;
@@ -68,7 +75,7 @@ export class SimHost {
       if (reason === 'undo') return;
       this.snapshotReason = reason;
       // The city was replaced: commands sequenced for the old one never run.
-      this.dropQueue('The city was replaced before this command ran');
+      if (!this.loading) this.dropQueue('The city was replaced before this command ran');
       this.upTo = sim.clock.tick;
     });
     sim.events.on(CoreEvents.MonthStarted, () => {
@@ -144,6 +151,7 @@ export class SimHost {
       console.warn(`Command ${c.name} of player ${c.player} arrived ${tick - c.tick} ticks late`);
     }
     this.sim.logCommand(c.name, c.payload, c.player);
+    if (c.name === CoreCommands.SetSpeed.name) this.speedCmds++;
     const result = this.sim.commands.executeByName(c.name, c.payload, 'player', c.player);
     if (c.player === this.player) this.results.push({ id: c.seq, result });
     this.recent.push({ player: c.player, seq: c.seq, result });
@@ -171,17 +179,22 @@ export class SimHost {
         queue: structuredClone(this.queue),
         volatile: this.sim.saveVolatile(),
         recent: structuredClone(this.recent),
+        speedCmds: this.speedCmds,
       },
     };
   }
 
   /** Replaces this simulation with another follower's snapshot (join, resync). */
   loadSnapshot(snap: FollowerSnapshot, reason: 'join' | 'resync' = 'resync'): void {
+    const oldOwn = this.queue.filter((c) => c.player === this.player).map((c) => c.seq);
+    this.loading = true;
     try {
       this.sim.load(snap.save);
     } catch (err) {
       console.error('Could not load the session snapshot', err);
       return;
+    } finally {
+      this.loading = false;
     }
     // The load dropped the old queue (CoreEvents.Rebuild); the snapshot's own queue replaces it.
     this.sim.loadVolatile(snap.extra.volatile as VolatileState);
@@ -190,6 +203,13 @@ export class SimHost {
     this.frameSeq = snap.extra.frame;
     this.queue = structuredClone(snap.extra.queue);
     this.recent = structuredClone(snap.extra.recent ?? []);
+    this.speedCmds = snap.extra.speedCmds ?? 0;
+    // Our commands that were waiting and are neither in the snapshot's queue nor done in it never run.
+    const carried = new Set(this.queue.filter((c) => c.player === this.player).map((c) => c.seq));
+    const done = new Set(this.recent.filter((r) => r.player === this.player).map((r) => r.seq));
+    for (const seq of oldOwn) {
+      if (!carried.has(seq) && !(reason === 'resync' && done.has(seq))) this.results.push({ id: seq, result: fail('The game was resynchronised before this command ran') });
+    }
     // Our own commands that the snapshot already contains: report how they went. (Not on a join:
     // a player who rejoins has a new page whose command numbers start again.)
     if (reason === 'resync') for (const r of this.recent) if (r.player === this.player) this.results.push({ id: r.seq, result: r.result });
@@ -203,6 +223,24 @@ export class SimHost {
   /** Runs due commands and ticks up to the frame limit, in slices so new messages get read. */
   private pump(): void {
     if (this.timer !== null || this.stopped) return;
+    // An in-process session can answer a flush with a frame: never run two pumps at once.
+    if (this.pumping) {
+      this.again = true;
+      return;
+    }
+    this.pumping = true;
+    try {
+      this.pumpOnce();
+    } finally {
+      this.pumping = false;
+    }
+    if (this.again) {
+      this.again = false;
+      if (this.timer === null && !this.stopped) this.timer = setTimeout(() => this.resume(), 0);
+    }
+  }
+
+  private pumpOnce(): void {
     const t0 = this.now();
     let ran = 0;
     let applied = 0;
@@ -223,7 +261,16 @@ export class SimHost {
     }
     if (ran > 0) this.measure(t0, ran);
     this.flush(applied > 0 || this.results.length > 0);
-    if (more) this.timer = setTimeout(() => this.resume(), 0);
+    if (more && this.timer === null) this.timer = setTimeout(() => this.resume(), 0);
+    // Waiting for the sequencer while the game runs: report again soon. The session paces on
+    // these reports too, so the game keeps its speed when the main thread's timers are throttled
+    // (a background tab).
+    if (!more && this.running && this.sim.clock.tick >= this.upTo && this.heartbeat === null && !this.stopped) {
+      this.heartbeat = setTimeout(() => {
+        this.heartbeat = null;
+        if (this.running && this.sim.clock.tick >= this.upTo) this.flush(true);
+      }, 16);
+    }
   }
 
   private resume(): void {
@@ -233,6 +280,7 @@ export class SimHost {
 
   private measure(t0: number, ran: number): void {
     const after = this.now();
+    if (ran >= 8) this.tickMs = this.tickMs * 0.7 + ((after - t0) / ran) * 0.3;
     if (this.perfSince < 0) this.perfSince = t0;
     this.perfTicks += ran;
     this.perfMs += after - t0;
@@ -256,8 +304,10 @@ export class SimHost {
     this.stopped = true;
     if (this.timer !== null) clearTimeout(this.timer);
     if (this.trailing !== null) clearTimeout(this.trailing);
+    if (this.heartbeat !== null) clearTimeout(this.heartbeat);
     this.timer = null;
     this.trailing = null;
+    this.heartbeat = null;
   }
 
   /** Runs ticks synchronously and flushes (tests). The frame limit follows the clock. */
@@ -284,6 +334,8 @@ export class SimHost {
       frame: this.frameSeq,
       upTo: this.upTo,
       late: this.late,
+      speedCmds: this.speedCmds,
+      tickMs: this.tickMs,
     };
   }
 

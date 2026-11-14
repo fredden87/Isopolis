@@ -21,6 +21,8 @@ const EMPTY_STATE: SimState = {
   frame: 0,
   upTo: 0,
   late: 0,
+  speedCmds: 0,
+  tickMs: 0.5,
 };
 
 export class ClientModels {

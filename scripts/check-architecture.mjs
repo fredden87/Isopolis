@@ -109,9 +109,30 @@ const BANNED = [
 ];
 // IndexedDB save slots are browser storage, not simulation state (savedAt is not hashed).
 const DETERMINISM_EXEMPT = new Set(['core/persistence/slots.ts']);
-for (const file of walk(src)) {
+/** Resolves an import to a source file under src/, or null. */
+function sourceFile(file, spec) {
+  const target = resolveImport(file, spec);
+  if (!target) return null;
+  for (const candidate of [target, `${target}.ts`, join(target, 'index.ts')]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+  }
+  return null;
+}
+// Everything simulation code imports runs in the simulation too: follow the imports.
+const deterministic = new Set();
+const pending = walk(src).filter((f) => isDeterministic(posix(relative(src, f))));
+while (pending.length) {
+  const file = pending.pop();
+  if (deterministic.has(file)) continue;
+  deterministic.add(file);
+  for (const spec of importsOf(readFileSync(file, 'utf8').replace(/^\s*import\s+type\b.*$/gm, ''))) {
+    const dep = sourceFile(file, spec);
+    if (dep && !deterministic.has(dep) && !/\.test\.ts$/.test(dep)) pending.push(dep);
+  }
+}
+for (const file of deterministic) {
   const rel = posix(relative(src, file));
-  if (!isDeterministic(rel) || DETERMINISM_EXEMPT.has(rel)) continue;
+  if (DETERMINISM_EXEMPT.has(rel)) continue;
   const lines = readFileSync(file, 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
     .replace(/\/\/.*$/gm, '')

@@ -23,6 +23,8 @@ export interface SequencerOptions {
   emit(frame: FrameMsg): void;
   /** Wall clock in milliseconds. */
   now(): number;
+  /** An intent refused before sequencing (it could only fail and would move the limit for nothing). */
+  reject?(intent: Intent, error: string): void;
 }
 
 /** What the pacing follower reports (a subset of SimState). */
@@ -31,14 +33,20 @@ export interface FollowerReport {
   speed: number;
   founded: boolean;
   frame: number;
+  /** The follower's frame limit. */
+  upTo: number;
+  /** Speed commands the follower has applied (see SimState.speedCmds). */
+  speedCmds: number;
+  /** The follower's milliseconds of work per tick. */
+  tickMs?: number;
 }
 
 /** Most ticks issued per pump at the fixed speeds (as the old worker loop: catch up, but not forever). */
 const MAX_TICKS_PER_PUMP = 6;
 /** At Warp, how many seconds of ticks the frame limit runs ahead of the pacing follower. */
-const WARP_LEAD_MIN_S = 0.25;
+const WARP_LEAD_MIN_S = 0.1;
 const WARP_LEAD_MAX_S = 2;
-const WARP_LEAD_MIN_TICKS = 96;
+const WARP_LEAD_MIN_TICKS = 24;
 /** Longest gap between pumps that is counted as elapsed game time (as the old loop: 250 ms). */
 const MAX_DT_MS = 250;
 /** Steps a single Step command may advance (as CoreCommands.Step). */
@@ -52,21 +60,22 @@ export class Sequencer {
   private speed = 0;
   private founded = false;
   private follower = 0;
-  private speedFrame = 0;
+  /** Speed commands stamped (the follower's report is trusted once it has applied them all). */
+  private speedCmds = 0;
+  /** A Found command was stamped and the follower may not have run it yet. */
+  private foundPending = false;
   private held = false;
   private backlog: Intent[] = [];
   private acc = 0;
   private lastPump = -1;
   private interval = 16;
-  private rate = 0;
-  private rateTick = 0;
-  private rateTime = -1;
+  private tickMs = 0.5;
 
   constructor(private opts: SequencerOptions) {}
 
-  /** Sends future frames elsewhere (a single-player game becomes a hosted one). */
-  retarget(emit: (frame: FrameMsg) => void): void {
-    this.opts = { ...this.opts, emit };
+  /** Sends future frames (and refusals) elsewhere: a single-player game becomes a hosted one. */
+  retarget(emit: (frame: FrameMsg) => void, reject?: (intent: Intent, error: string) => void): void {
+    this.opts = { ...this.opts, emit, reject: reject ?? this.opts.reject };
   }
 
   /** The frame limit: the highest tick any follower may run to. */
@@ -93,14 +102,21 @@ export class Sequencer {
       this.backlog.push(intent);
       return null;
     }
+    // Step needs a founded city. Refused here it never moves the frame limit (which every
+    // follower would then run to, unpaced, once the city is founded).
+    if (intent.name === CoreCommands.Step.name && !this.founded && !this.foundPending) {
+      this.opts.reject?.(intent, 'Found the city first');
+      return null;
+    }
     const tick = this.upTo + (this.running ? this.inputDelay : 0);
     const cmd: FrameCmd = { tick, player: intent.player, seq: intent.seq, name: intent.name, payload: intent.payload };
+    if (intent.name === CoreCommands.Found.name) this.foundPending = true;
     if (intent.name === CoreCommands.SetSpeed.name) {
       const raw = Number((intent.payload as { speed?: unknown } | null)?.speed);
       const speed = Number.isFinite(raw) ? Math.max(0, Math.min(SPEEDS.length - 1, Math.floor(raw))) : 0;
       this.speed = speed;
       this.acc = 0;
-      this.speedFrame = this.seq + 1;
+      this.speedCmds++;
       // A pause must be reached by every follower, so the limit covers its tick.
       if (tick > this.upTo) this.upTo = tick;
     } else if (intent.name === CoreCommands.Step.name) {
@@ -119,22 +135,12 @@ export class Sequencer {
     // A follower past the limit means the limit is stale (a city loaded or stepped outside the
     // frame stream, e.g. in tests): never stamp a command below a tick that already ran.
     if (r.tick > this.upTo) this.upTo = r.tick;
-    if (r.frame >= this.speedFrame) {
-      this.speed = r.speed;
-      this.founded = r.founded;
-    } else {
-      this.founded = r.founded;
-    }
-    const now = this.opts.now();
-    if (this.rateTime < 0 || r.tick < this.rateTick) {
-      this.rateTime = now;
-      this.rateTick = r.tick;
-    } else if (now - this.rateTime >= 500) {
-      const measured = ((r.tick - this.rateTick) * 1000) / (now - this.rateTime);
-      this.rate = this.rate > 0 ? this.rate * 0.5 + measured * 0.5 : measured;
-      this.rateTime = now;
-      this.rateTick = r.tick;
-    }
+    // The reported speed is the truth (it includes pauses from inside a tick) once the follower
+    // has applied every speed command stamped so far; before that it is out of date.
+    if (r.speedCmds >= this.speedCmds) this.speed = r.speed;
+    this.founded = r.founded;
+    if (r.founded) this.foundPending = false;
+    if (r.tickMs !== undefined && r.tickMs > 0) this.tickMs = r.tickMs;
   }
 
   /** Advances the frame limit by the elapsed wall time at the current speed. Call often (every frame). */
@@ -149,9 +155,11 @@ export class Sequencer {
     }
     const tps = SPEEDS[this.speed]?.ticksPerSecond ?? 0;
     if (tps === Infinity) {
-      // Warp: keep the follower busy for a few pump intervals, so a busy main thread never starves it.
+      // Warp: give the follower enough work for a few pump intervals (and longer than one report
+      // interval), sized by what a tick costs it, so a busy main thread never starves it. Commands
+      // at Warp take effect that much later: about 0.1 s of wall time in the normal case.
       const leadS = Math.max(WARP_LEAD_MIN_S, Math.min(WARP_LEAD_MAX_S, (3 * this.interval) / 1000));
-      const lead = Math.max(WARP_LEAD_MIN_TICKS, Math.ceil(this.rate * leadS));
+      const lead = Math.max(WARP_LEAD_MIN_TICKS, Math.ceil((leadS * 1000) / Math.max(0.01, this.tickMs)));
       const target = this.follower + lead;
       if (target > this.upTo) {
         this.upTo = target;
@@ -179,13 +187,14 @@ export class Sequencer {
 
   /** Restarts from a follower state after a new game or a load, then stamps the backlog. */
   reset(r: FollowerReport): void {
-    this.upTo = r.tick;
+    // A host command that failed left the follower's limit where it was: never go below it.
+    this.upTo = Math.max(r.tick, r.upTo);
     this.follower = r.tick;
     this.speed = r.speed;
     this.founded = r.founded;
-    this.speedFrame = 0;
+    this.speedCmds = r.speedCmds;
+    this.foundPending = false;
     this.acc = 0;
-    this.rateTime = -1;
     this.held = false;
     const backlog = this.backlog;
     this.backlog = [];

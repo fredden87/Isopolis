@@ -221,3 +221,61 @@ describe('sequencer and followers (step 1.9)', () => {
     expect(a.sim.commands.executeByName('core.undo', undefined, 'player', 1)).toEqual({ ok: false, error: 'Nothing to undo' });
   });
 });
+
+describe('sequencer edge cases (phase 1 review)', () => {
+  const report = (tick: number, extra: Partial<{ speed: number; founded: boolean; frame: number; upTo: number; speedCmds: number }> = {}) => ({
+    tick,
+    speed: 0,
+    founded: true,
+    frame: 0,
+    upTo: tick,
+    speedCmds: 0,
+    ...extra,
+  });
+  const make = () => {
+    let time = 0;
+    const frames: Array<{ upTo: number; cmds: Array<{ tick: number; name: string }> }> = [];
+    const rejected: string[] = [];
+    const seq = new Sequencer({ now: () => (time += 16), emit: (f) => frames.push(f), reject: (_i, e) => rejected.push(e) });
+    return { seq, frames, rejected };
+  };
+
+  it('a reset after a failed host command never lowers the frame limit', () => {
+    const { seq, frames } = make();
+    seq.reset(report(100, { upTo: 112 }));
+    seq.submit({ player: 0, seq: 1, name: 'core.rename', payload: { name: 'x' } });
+    expect(frames.at(-1)!.cmds[0]!.tick).toBeGreaterThanOrEqual(112);
+  });
+
+  it('a report from before a speed change is not taken for the new speed', () => {
+    const { seq } = make();
+    seq.reset(report(0, { speed: 4, speedCmds: 3 }));
+    expect(seq.running).toBe(true);
+    seq.submit({ player: 0, seq: 1, name: 'core.setSpeed', payload: { speed: 0 } });
+    expect(seq.running).toBe(false);
+    // The follower has received the frame but not applied the pause yet: still says Warp.
+    seq.report(report(40, { speed: 4, speedCmds: 3, frame: 1 }));
+    expect(seq.running).toBe(false);
+    const limit = seq.limit;
+    seq.pump();
+    seq.pump();
+    expect(seq.limit).toBe(limit);
+    // Once applied, the report is the truth again (including pauses from inside a tick).
+    seq.report(report(limit, { speed: 0, speedCmds: 4, frame: 1 }));
+    expect(seq.running).toBe(false);
+    seq.report(report(limit, { speed: 2, speedCmds: 4, frame: 1 }));
+    expect(seq.running).toBe(true);
+  });
+
+  it('a Step before the city is founded is refused without moving the limit; after a Found it is sequenced', () => {
+    const { seq, frames, rejected } = make();
+    seq.reset(report(0, { founded: false }));
+    expect(seq.submit({ player: 0, seq: 1, name: 'core.step', payload: { ticks: 5000 } })).toBeNull();
+    expect(rejected).toEqual(['Found the city first']);
+    expect(seq.limit).toBe(0);
+    seq.submit({ player: 0, seq: 2, name: 'core.found', payload: undefined });
+    expect(seq.submit({ player: 0, seq: 3, name: 'core.step', payload: { ticks: 50 } })).not.toBeNull();
+    expect(seq.limit).toBe(50);
+    expect(frames.length).toBe(2);
+  });
+});
