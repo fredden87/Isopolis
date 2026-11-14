@@ -184,11 +184,12 @@ export async function startRelay(options: StartOptions = {}): Promise<RelayServe
     startHeartbeat();
     ws.on('pong', () => (c.alive = true));
     ws.on('message', (data: RawData, isBinary: boolean) => {
+      // A connection being closed is not listened to any more.
+      if (ws.readyState !== WebSocket.OPEN) return;
       c.alive = true;
       if (!c.bucket.take()) {
         log(`connection ${id}: too many messages, closed`);
         ws.close(1008, 'too many messages');
-        ws.terminate();
         return;
       }
       if (isBinary) {
