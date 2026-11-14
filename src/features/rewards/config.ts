@@ -1,4 +1,5 @@
 /** Rewards slice structure definitions and thresholds. SPEC 25. */
+import { formatInt } from '@core/sim';
 import type { StructureDef } from '@core/grid';
 import { REWARD_DEFS } from './contracts';
 
@@ -54,7 +55,7 @@ export function thresholdOf(def: StructureDef): number {
 }
 
 export function needsText(def: StructureDef): string {
-  return `Needs ${thresholdOf(def).toLocaleString('en-US')} residents`;
+  return `Needs ${formatInt(thresholdOf(def))} residents`;
 }
 
 export type RewardStatus = 'locked' | 'granted' | 'built';

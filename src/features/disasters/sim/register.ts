@@ -37,8 +37,10 @@ export function registerSim(sim: SimCore): DisasterEngine {
 
   sim.persistence.register<DisasterState>({
     key: 'disasters',
-    version: 1,
+    // Version 2: mover headings are integer angles (256 per turn) instead of radians.
+    version: 2,
     save: () => saveState(engine.state),
+    migrate: (data, from) => loadState(data, from),
     load: (data) => {
       engine.state = loadState(data);
     },

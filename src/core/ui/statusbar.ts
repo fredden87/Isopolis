@@ -58,7 +58,7 @@ export class StatusBar {
     if (this.log.length > 60) this.log.shift();
     this.current = entry;
     this.tickerDot.className = `iso-dot ${notice.kind}`;
-    this.tickerText.textContent = notice.text;
+    this.tickerText.textContent = notice.by && !notice.text.includes(notice.by) ? `${notice.text} — ${notice.by}` : notice.text;
     this.tickerText.classList.remove('flash');
     void this.tickerText.offsetWidth;
     this.tickerText.classList.add('flash');

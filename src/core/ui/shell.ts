@@ -130,6 +130,11 @@ export class UiCore {
     this.deps.render.resize(w, hgt, window.devicePixelRatio || 1);
   }
 
+  /** The tile under the mouse, or null when the pointer is off the map (multiplayer cursors). */
+  get hoverTile(): number | null {
+    return this.pointerInside ? (this.pointer.tile?.i ?? null) : null;
+  }
+
   private info(ev: PointerEvent | MouseEvent): PointerInfo {
     const r = this.canvas.getBoundingClientRect();
     const tile = this.deps.render.pick(ev.clientX - r.left, ev.clientY - r.top);

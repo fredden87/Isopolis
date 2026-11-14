@@ -1,5 +1,5 @@
 import type { Layer, Structure } from '@core/grid';
-import { CoreEvents, type SimCore } from '@core/sim';
+import { CoreEvents, type SimCore, formatInt } from '@core/sim';
 import { Phase } from '@core/tick';
 import { BudgetQ } from '@features/budget/contracts';
 import { CrimeQ } from '@features/crime/contracts';
@@ -242,10 +242,10 @@ export function registerSim(sim: SimCore): void {
       if (notes.length) rows.push({ group: 'Service', label: 'Notes', value: notes.join('; ') });
     }
     if (s.key === SERVICE_DEFS.prison) {
-      rows.push({ group: 'Service', label: 'Inmates', value: `${s.pop.toLocaleString('en-US')} / ${role.capacity.toLocaleString('en-US')}` });
+      rows.push({ group: 'Service', label: 'Inmates', value: `${formatInt(s.pop)} / ${formatInt(role.capacity)}` });
       rows.push({ group: 'Service', label: 'City prison load', value: `${Math.round(state.prisonLoad * 100)}%` });
     } else if (role.capacity > 0) {
-      rows.push({ group: 'Service', label: 'Serves', value: `${role.capacity.toLocaleString('en-US')} residents` });
+      rows.push({ group: 'Service', label: 'Serves', value: `${formatInt(role.capacity)} residents` });
     }
     if (role.culture) rows.push({ group: 'Service', label: 'City culture', value: `${Math.round(state.culture * 100)}%` });
   });

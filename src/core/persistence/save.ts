@@ -54,6 +54,8 @@ export interface SaveData {
     treasury: unknown;
     layers: Record<string, SavedLayer>;
     structures: { nextId: number; list: Structure[] };
+    /** Multiplayer: player id -> name, for notices that name the player. Absent in single player. */
+    players?: Array<[number, string]>;
   };
   slices: Record<string, { v: number; data: unknown }>;
 }
@@ -114,6 +116,7 @@ export function serialize(sim: SimCore, population = 0): SaveData {
       treasury: sim.treasury.save(),
       layers,
       structures: sim.structures.save(),
+      ...(sim.players.size > 0 ? { players: [...sim.players.entries()].sort((a, b) => a[0] - b[0]) } : {}),
     },
     slices,
   };
@@ -216,6 +219,10 @@ export function deserialize(sim: SimCore, save: SaveData): void {
   sim.city = { ...core.city };
   sim.treasury.load(core.treasury);
   sim.structures.load(core.structures);
+  sim.players.clear();
+  for (const [id, name] of Array.isArray(core.players) ? core.players : []) {
+    if (Number.isInteger(id) && typeof name === 'string') sim.players.set(id, name.slice(0, 24));
+  }
   for (const s of sim.persistence.all()) {
     const entry = save.slices[s.key];
     if (!entry) continue;

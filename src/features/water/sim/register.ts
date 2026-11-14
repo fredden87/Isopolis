@@ -1,7 +1,7 @@
 /** Simulation part of the water slice: pumps, towers, pipes and flow. SPEC 10. */
 import { fail, ok } from '@core/bus';
 import { S_BURNING, S_CONSTRUCTING, S_DISABLED, S_NO_POWER, S_NO_WATER, SURFACE_STRUCTURE, WATER_FRESH, WATER_SALT, type Grid, type Structure } from '@core/grid';
-import { charge, CoreEvents, type SimCore } from '@core/sim';
+import { charge, CoreEvents, type SimCore, formatInt } from '@core/sim';
 import { MONTH_NAMES, Phase } from '@core/tick';
 import {
   DESAL_OUTPUT,
@@ -221,7 +221,7 @@ export function registerSim(sim: SimCore): void {
         sim.notify({ text: 'Nothing supplies the city with water. Build a water pump and lay pipes.', kind: 'warn', tag: 'water.none', cooldown: 6 });
       } else if (demand > supply) {
         sim.notify({
-          text: `Water shortage: the city needs ${Math.round(demand).toLocaleString('en-US')} kL a month but gets ${Math.round(supply).toLocaleString('en-US')}.`,
+          text: `Water shortage: the city needs ${formatInt(Math.round(demand))} kL a month but gets ${formatInt(Math.round(supply))}.`,
           kind: 'warn',
           tag: 'water.shortage',
           cooldown: 6,
@@ -256,15 +256,15 @@ export function registerSim(sim: SimCore): void {
     const s = sim.structures.at(i);
     if (s && s.key === WATER_DEFS.pump) {
       const fresh = world.nearWater(s.x, s.y, 1, WATER_FRESH);
-      rows.push({ group: 'Water', label: 'Output', value: `${productionOf(s).toLocaleString('en-US')} kL/mo` });
+      rows.push({ group: 'Water', label: 'Output', value: `${formatInt(productionOf(s))} kL/mo` });
       rows.push({ group: 'Water', label: 'Source', value: fresh ? 'River or lake beside it (×3)' : 'Ground water' });
       rows.push({ group: 'Water', label: 'Season', value: `${MONTH_NAMES[sim.clock.month]}: ×${seasonFactor(sim.clock.month)}` });
       if (s.state & S_NO_POWER) rows.push({ group: 'Water', label: 'Note', value: 'Idle without power' });
     } else if (s && s.key === WATER_DEFS.desalination) {
-      rows.push({ group: 'Water', label: 'Output', value: `${productionOf(s).toLocaleString('en-US')} kL/mo` });
+      rows.push({ group: 'Water', label: 'Output', value: `${formatInt(productionOf(s))} kL/mo` });
       if (s.state & S_NO_POWER) rows.push({ group: 'Water', label: 'Note', value: 'Idle without power' });
     } else if (s && s.key === WATER_DEFS.tower) {
-      rows.push({ group: 'Water', label: 'Stored', value: `${Math.round(s.value).toLocaleString('en-US')} of ${TOWER_STORAGE.toLocaleString('en-US')} kL` });
+      rows.push({ group: 'Water', label: 'Stored', value: `${formatInt(Math.round(s.value))} of ${formatInt(TOWER_STORAGE)} kL` });
     } else if (s && s.key === WATER_DEFS.treatment) {
       rows.push({ group: 'Water', label: 'Effect', value: s.state & S_NO_POWER ? 'Idle without power' : 'Cleaner air nearby, longer lives citywide' });
     }

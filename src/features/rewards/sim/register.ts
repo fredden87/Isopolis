@@ -1,5 +1,5 @@
 /** Simulation part of the rewards slice: milestone buildings granted by population. SPEC 25. */
-import { CoreEvents, type SimCore } from '@core/sim';
+import { CoreEvents, type SimCore, formatInt } from '@core/sim';
 import { Phase } from '@core/tick';
 import { PopulationQ } from '@features/population/contracts';
 import { REWARD_STRUCTURES, rewardLock, thresholdOf, type RewardStatus } from '../config';
@@ -61,7 +61,7 @@ export function registerSim(sim: SimCore): void {
         granted.add(def.key);
         changed = true;
         sim.notify({
-          text: `The city has reached ${thresholdOf(def).toLocaleString('en-US')} residents! The ${def.name} is yours to place for free (Landmarks).`,
+          text: `The city has reached ${formatInt(thresholdOf(def))} residents! The ${def.name} is yours to place for free (Landmarks).`,
           kind: 'good',
         });
       }
@@ -83,10 +83,10 @@ export function registerSim(sim: SimCore): void {
     const s = sim.structures.at(i);
     const def = s ? sim.structures.defs.get(s.key) : undefined;
     if (!def || def.owner !== 'rewards') return;
-    rows.push({ group: 'Landmark', label: 'Milestone', value: `${thresholdOf(def).toLocaleString('en-US')} residents` });
+    rows.push({ group: 'Landmark', label: 'Milestone', value: `${formatInt(thresholdOf(def))} residents` });
     if (def.landValue) rows.push({ group: 'Landmark', label: 'Land value', value: `+${def.landValue} within ${def.landValueRadius ?? 0} tiles` });
     if (def.crime) rows.push({ group: 'Landmark', label: 'Crime', value: `${def.crime} within ${def.crimeRadius ?? 0} tiles` });
     const amenity = def.meta?.['amenity'];
-    if (amenity) rows.push({ group: 'Landmark', label: 'Amenity', value: `${amenity.toLocaleString('en-US')} points` });
+    if (amenity) rows.push({ group: 'Landmark', label: 'Amenity', value: `${formatInt(amenity)} points` });
   });
 }

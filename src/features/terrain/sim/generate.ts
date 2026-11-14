@@ -6,10 +6,14 @@
  * lakes in the hills, and forests from a separate noise field.
  */
 import { HEIGHT_MAX, WATER_NONE, WATER_SALT, type Grid } from '@core/grid';
+import { cosTurns, sinTurns } from '@core/sim';
 import { hash01 } from '@core/tick';
 import { DEFAULT_FLAT_HEIGHT, DEFAULT_SEA_LEVEL, MAX_TREES } from '../config';
 import { DEFAULT_TERRAIN, type TerrainParams } from '../contracts';
 import { classifyWater, isWetAt, limitSlopes } from './water';
+
+/** Radians in a turn: river frequencies are tuned in radians per tile. */
+const TURN = 6.283185307179586;
 
 /** Result of a generation that the terrain slice keeps (SetSeaLevel needs the sea edge). */
 export interface GeneratedMap {
@@ -179,9 +183,11 @@ function carveRiver(world: Grid, seed: number, p: TerrainParams, coastEdge: numb
   const sea = world.seaLevel;
   const mouth = coastEdge >= 0 ? coastEdge : Math.floor(seedValue(seed, 3) * 4) % 4;
   const offset = size * (0.32 + seedValue(seed, 4) * 0.36);
-  const ph1 = seedValue(seed, 5) * Math.PI * 2;
-  const ph2 = seedValue(seed, 6) * Math.PI * 2;
-  const centre = (a: number): number => offset + Math.sin(a * 0.045 + ph1) * size * 0.07 + Math.sin(a * 0.11 + ph2) * size * 0.03;
+  // Phases and frequencies in turns (deterministic table sine, `@core/sim`): 0.045 and 0.11 rad per tile.
+  const ph1 = seedValue(seed, 5);
+  const ph2 = seedValue(seed, 6);
+  const centre = (a: number): number =>
+    offset + sinTurns(a * (0.045 / TURN) + ph1) * size * 0.07 + sinTurns(a * (0.11 / TURN) + ph2) * size * 0.03;
   // Tile position of the river centre at distance `a` from the source edge.
   const at = (a: number): [number, number] => {
     const c = centre(a);
@@ -258,8 +264,8 @@ function carveLake(world: Grid, seed: number, k: number, coastEdge: number, own:
   // Rim height: lowest corner on the ellipse boundary.
   let rim = HEIGHT_MAX;
   for (let s = 0; s < 48; s++) {
-    const a = (s / 48) * Math.PI * 2;
-    rim = Math.min(rim, world.cornerH(Math.round(cx + Math.cos(a) * (rx + 1)), Math.round(cy + Math.sin(a) * (ry + 1))));
+    const a = s / 48;
+    rim = Math.min(rim, world.cornerH(Math.round(cx + cosTurns(a) * (rx + 1)), Math.round(cy + sinTurns(a) * (ry + 1))));
   }
   const level = Math.max(sea, rim);
   if (level <= sea) return;

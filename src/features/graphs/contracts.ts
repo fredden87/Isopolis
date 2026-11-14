@@ -9,5 +9,5 @@ export const GraphsCommands = {
    * Returns the recorded history. `years` is 1, 10 or 100: one sample per month for 1,
    * per quarter for 10 and per year for 100 (oldest first).
    */
-  History: defineCommand<{ years: number }, Record<GraphSeries, number[]>>('graphs.history', { when: 'any' }),
+  History: defineCommand<{ years: number }, Record<GraphSeries, number[]>>('graphs.history', { when: 'any', net: 'local' }),
 };

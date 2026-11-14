@@ -6,3 +6,4 @@ export * from './inspect';
 export * from './readModels';
 export * from './hash';
 export * from './testing';
+export * from './detMath';

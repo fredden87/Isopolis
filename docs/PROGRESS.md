@@ -313,3 +313,122 @@ pass would pay.
 10. `docs/ARCHITECTURE.md` has "Crafted models" and "How to add a crafted model"; `docs/DECISIONS.md`
     records the decisions, including the ones that differ from the plan.
 
+
+# Multiplayer (docs/MULTIPLAYER_PLAN.md), branch `multiplayer`
+
+Work log of the one-run multiplayer session (`docs/multiplayer-oneshot-prompt.md`). Read this and
+the status column of the plan first when resuming.
+
+## Owner decisions during the run
+
+- 2026-11-14: **the relay server is self-hosted, no Cloudflare.** Phase 4 was rewritten: a Node.js
+  WebSocket server in `server/` that the owner runs themselves (Docker / systemd), sequencer only,
+  rooms persisted to disk. No Wrangler, Miniflare or Durable Object anywhere.
+
+## Measurements before any change (baseline commit 3c61552)
+
+- Warp, headless host loop on the demo city (`npx vite-node scripts/measure-warp-node.ts -- --seconds 10`,
+  random disasters off): 2,021 / 2,122 / 2,070 ticks/s (median 2,070). The machine is shared (load
+  average about 8), so the browser measurement (`scripts/measure-warp.mjs`, worker Perf model) swung
+  between 950 and 5,150 ticks/s on the same build and is not used for the comparison.
+
+## Phase 0: determinism audit (done)
+
+- `core/sim/detMath.ts`: 256-step sine table (65 fixed decimal constants, the rest by symmetry),
+  `sinA/cosA/angleOf/wrapAngle`, interpolated `sinTurns/cosTurns`, `expDet` (range reduction plus
+  a Taylor polynomial, basic arithmetic only), `dist/dist2`, `formatInt/formatMoney`.
+- Disasters: headings are integer angles; `Math.hypot <= r` became squared comparisons; the save
+  version of the disasters slice is 2 and migrates radians from version 1. The read model still
+  publishes radians to the renderer.
+- Land value, terrain (river meander, lake rims) and population (`deathRate` used `Math.exp`, not in
+  the plan's list) use the helpers; every `toLocaleString('en-US')` in sim code is `formatInt`.
+- Lint rule 5 in `scripts/check-architecture.mjs` (verified by a throw-away file with seven
+  violations: all seven reported).
+- Sort audit: every comparator is consistent; ES2019 sorts are stable, so ties are deterministic.
+- `SimCore.hashBySlice()` for bisecting divergences.
+- Cross-browser test `tests/e2e/determinism.spec.ts` on the new `sim.html` (the production worker
+  without the renderer: headless Firefox has no WebGL on this machine). The golden file
+  `tests/e2e/determinism.golden.json` is produced by `tests/soak/determinism.soak.ts` (part of
+  `npm run soak`): a 64×64 generated map with hills, coast, river and lakes, the scripted mayor for
+  50 years (2,763 commands, 18,104 residents) and random disasters on, plus forced tornado, cyclone,
+  Mossback, earthquake, flood and fire. **Chromium, Firefox and WebKit all give the 51 golden hashes.**
+- `tests/integration/net.test.ts`: load at tick 300 + same commands = same hash every month to 600.
+- No golden hash was hard-coded anywhere, so no expectation changed.
+- Warp after phase 0 (same script): 1,994 / 2,020 / 1,989 ticks/s (median 1,994, within noise).
+
+## Phase 1: tick-stamped commands with a loopback sequencer (done)
+
+- Every command has a network mode (`replicated` default, `local`, `host`); `SimClient.exec` routes by
+  the declared mode, looked up by name. Undo is one record per player.
+- `SimHost` is a follower: frames `{seq, upTo, cmds}`; a command runs when the clock shows its tick;
+  **a paused follower applies queued commands at once** (every follower pauses at the same tick, so
+  the outcome is the same everywhere, and the sequencer never needs to stamp below its limit).
+- `Sequencer` owns pacing (the old worker loop's accumulator at fixed speeds; at Warp the limit runs
+  0.25–2 s of ticks ahead of the pacing follower, scaled to how often the main thread pumps).
+- `LoopbackSession` in `app/main.ts`; tests and tools that make a `SimClient` without a session get
+  an unpaced loopback (old `localConnection` semantics).
+- Verified: 386 unit and integration tests; the unchanged Chromium e2e suite (17 tests, 8.7 min,
+  "demo city at Warp speed: 0.32 ms per tick"); Warp headless, interleaved with the baseline build
+  on the same machine: baseline host loop 1,771 / 1,820 / 1,765 ticks/s, sequencer 2,371 / 2,396 /
+  2,351 ticks/s (8 s windows, `scripts/measure-warp-node.ts`).
+- Bug found and fixed on the way: a stale frame limit after a city was loaded outside the frame
+  stream stamped a command below the clock (`late: 1`); the sequencer now raises its limit to any
+  reported follower tick.
+
+## Phase 2/3 groundwork (in progress)
+
+- `core/net/transport.ts` (Transport, MemoryHub, BroadcastTransport), `trysteroTransport.ts`
+  (Trystero 0.26.0, pinned, loaded on demand), `multiplayer.ts` (HostSession, GuestSession),
+  `rules.ts` (roles, colours, input delay). Worker: `snapshotReq`, `loadSnapshot`, per-slice
+  `hashAt` reports. SimCore: `saveVolatile/loadVolatile` (undo records, notice cooldowns),
+  `players` (names for attribution; hashed only when non-empty, so single-player hashes are
+  unchanged), `core.setPlayer`, `core.debugDesync` (local, test hook).
+- `tests/integration/multiplayer.test.ts` (7 tests, in-process host and guests): join and build,
+  late join while running at Warp, forced divergence found and resynced within a month, rejoin with
+  the same id, version refusal, host load into a live session, roles.
+- Bug found and fixed: in-process, posting a frame to the host's own simulation could emit the next
+  frame before the first reached the guests, so a guest dropped a frame (a lost `Step` diverged the
+  city). The host now sends to guests and the history first. Resynced guests now learn the results
+  of their commands that the snapshot already contains.
+- **Real Trystero, by hand (2026-11-14):** two Playwright Chromium contexts on this machine, the
+  production build, `transport: 'p2p'`: the guest joined through the public Nostr relays in 5.2 s,
+  built a road, the host stepped 240 ticks, both hashes `24c1f8ea`. Some public relays refused
+  (HTTP 521/404, rate limits), which the browser logs as console errors; Trystero used the others.
+  Two physical machines on different networks were not tested (needs the owner).
+
+## Phases 2, 3 and 5 (done; phase 4 delegated to a worktree, see below)
+
+- Full `npm run check` after the phase 2/3 commit: 23 of 24 end-to-end tests passed; the forced
+  divergence test found the divergence 69 ticks late. Cause: guests throttled their hash reports to
+  one per 500 ms, so the report for the first month start could be dropped. Fixed: a short digest
+  every month, unthrottled; the host sends its per-slice hashes with the resync and the guest logs
+  which parts differed. The test now reads the tick at which the resync snapshot was taken.
+- Phase 5 in the game: Players window (colours, roles, room options), cursors with names and tools,
+  chat (Enter), speed rules (host / anyone / vote), "Ola opened the Police Station." notices and the
+  `by` field in the ticker, per-player spending in the Budget window. `tests/e2e/multiplayer.spec.ts`
+  "co-op features in the game" drives all of it through the UI; screenshots
+  `docs/screenshots/19-multiplayer-host.png` and `20-multiplayer-guest.png`.
+- Step 3.5 measured: snapshot 0.32 MB (demo city), loads in 12 ms; numbers in the plan.
+- Second fresh review (phases 2, 3, 5): 2 Major, 8 Minor, 3 nitpicks; single player confirmed
+  unchanged. Fixed: guests can only send replicated commands (no new game, load or local commands);
+  "Stop hosting" keeps playing the city alone instead of reloading; a second hello from a live peer is
+  ignored and rejoining needs the token from the welcome; a dropped guest is told and keeps asking to
+  rejoin; a joined guest ignores `refuse`; raw votes count only in vote rooms and not from viewers;
+  the host re-pings every 2 s and the input delay follows speed changes; guest hashes that arrive
+  before the host's are checked later; resyncs at most every 10 s per guest; guests do not autosave
+  over their own slot; spending resets with the city; command numbers start at a random point; a
+  damaged invite fragment no longer stops start-up; intent payloads are capped at 512 KB.
+- Warp in the browser worker (demo city, `scripts/measure-warp.mjs`, disasters off, 12 s windows,
+  interleaved): new build 4,009 / 4,053 / 4,077 ticks/s. The baseline build stalled at the city's
+  budget recall in each browser run (1,148 / 1,196 / 1,264 ticks/s over the window), so the fair
+  comparison is the headless one above (equal within 2 %).
+
+## Phase 4 merged; final check (2026-11-14)
+
+- Phase 4 (self-hosted relay) was built by a subagent in its own worktree against the frozen
+  interfaces and merged fast-forward (commits 7fc0fbf..0113d26); details in the plan and
+  docs/SELF_HOSTING.md. Manual run: relay on 127.0.0.1, game built with VITE_RELAY_URL, two
+  Chromium pages hosting and joining through it, both hashes `d111d235` at tick 746.
+- `npm run check` (now including `test:server`): exit 0. 392 unit and integration tests, 25 relay
+  tests, soak 3 tests (109,436 residents, as before multiplayer), 25 end-to-end tests (the 17
+  pre-existing ones unchanged, 6 multiplayer, determinism in Chromium, Firefox and WebKit).

@@ -8,3 +8,4 @@ coverage/
 tmp/
 tools/blender/palette.json
 __pycache__/
+server/data/

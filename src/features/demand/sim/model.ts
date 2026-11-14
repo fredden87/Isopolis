@@ -1,4 +1,5 @@
 /** The monthly RCI computation (SPEC 12) as pure functions. */
+import { formatInt } from '@core/sim';
 import {
   AMENITY_WEIGHT,
   CAP_C_JOBS,
@@ -98,7 +99,7 @@ export function employmentRatio(J: number, W: number): number {
   return (Math.max(0, J) + EMPLOYMENT_RESERVE) / (Math.max(0, W) + EMPLOYMENT_RESERVE);
 }
 
-const fmt = (v: number): string => Math.round(v).toLocaleString('en-US');
+const fmt = (v: number): string => formatInt(Math.round(v));
 
 /** SPEC 12: un-smoothed targets with caps and explanatory notes. */
 export function computeTargets(inp: DemandInputs): DemandResult {

@@ -1,4 +1,5 @@
 /** Advisor lines derived from city state (SPEC 22.5). Pure; missing inputs give neutral lines. */
+import { formatInt } from '@core/sim';
 
 export type Mood = 'good' | 'ok' | 'bad';
 export interface AdvisorLine {
@@ -29,7 +30,7 @@ export interface AdvisorInputs {
   pollution?: number;
 }
 
-const money = (n: number): string => (n < 0 ? '-¤' : '¤') + Math.abs(Math.round(n)).toLocaleString('en-US');
+const money = (n: number): string => (n < 0 ? '-¤' : '¤') + formatInt(Math.abs(Math.round(n)));
 const pctOf = (v: number): string => `${Math.round(v * 100)}%`;
 
 function finance(o: AdvisorInputs): AdvisorLine {

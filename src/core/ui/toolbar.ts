@@ -123,6 +123,15 @@ export class Toolbar {
     }
   }
 
+  /** The label of a registered tool (other players' cursors show the tool they hold). */
+  labelOf(id: string): string | null {
+    for (const g of this.groups.values()) {
+      const t = g.tools.find((x) => x.id === id);
+      if (t) return t.label;
+    }
+    return null;
+  }
+
   toolIds(): string[] {
     const out: string[] = [];
     for (const g of this.groups.values()) for (const t of g.tools) out.push(t.id);

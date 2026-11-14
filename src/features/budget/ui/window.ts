@@ -1,5 +1,7 @@
 /** The Budget window (SPEC 22.5): live, non-blocking, readable at 1366×768. */
 import type { ClientCore } from '@core/client';
+import { CoreModels, type SpendingModel } from '@core/sim';
+import { MONTH_NAMES } from '@core/tick';
 import { h, money, slider, tabs, type SliderHandle } from '@core/ui';
 import { categoryLabel, FUNDED_DEPTS, ORDINANCES, TAX_MAX, TAX_MIN } from '../config';
 import { BudgetCommands, BudgetDetailModels, BudgetModels, type BudgetDetail, type BudgetModel, type Dept } from '../contracts';
@@ -97,6 +99,15 @@ export function registerBudgetWindow(client: ClientCore): void {
       const bondList = h('div');
       const issueBtn = h('button', { class: 'iso-btn small', style: 'margin-top:6px', onclick: () => void client.run(BudgetCommands.IssueBond, undefined, { sound: 'coin' }) }, 'Issue a bond') as HTMLButtonElement;
       left.append(bondList, issueBtn);
+      // Multiplayer: one shared treasury; who spent what this month (step 5.1).
+      const spending = h('div', { class: 'bud-spending', dataset: { budget: 'spending' } });
+      left.append(spending);
+      const drawSpending = (m: SpendingModel): void => {
+        spending.replaceChildren();
+        if (m.players.length === 0) return;
+        spending.append(h('div', { class: 'iso-h' }, `Spent by players in ${MONTH_NAMES[m.month]}`));
+        for (const p of m.players) spending.append(h('div', { class: 'iso-row', dataset: { player: String(p.id) } }, h('label', null, p.name), h('span', { class: 'iso-num' }, money(p.spent))));
+      };
 
       const fillOrdinances = (host: HTMLElement, m: BudgetModel): void => {
         let group = '';
@@ -214,6 +225,7 @@ export function registerBudgetWindow(client: ClientCore): void {
       };
 
       const offs = [
+        sim.models.on(CoreModels.Spending, drawSpending),
         sim.models.on(BudgetModels.State, (m) => {
           model = m;
           drawHead();

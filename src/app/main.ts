@@ -12,12 +12,17 @@
  *   ?gallery          every model on a flat test map (the review scene of the asset work)
  *   &shading=standard PBR shading experiment (docs/GRAPHICS_PLAN.md step 3.4c); default is lambert
  *   ?demo             load the demo city at start-up
+ *   ?join=ROOM#PASSWORD  join a friend's game (an invite link; `&transport=local` for tabs of one
+ *                     browser, `&name=` for the player name)
  */
 import { ClientCore } from '@core/client';
+import { LoopbackSession, type SessionPort } from '@core/net';
 import { setCityShading } from '@core/render';
 import { CoreCommands } from '@core/sim';
 import { localConnection, workerConnection, type SimConnection } from '@core/worker';
 import { loadDemoCity } from '@features/demo-city/client';
+import { registerClient as registerMultiplayer, type MultiplayerControl } from '@features/multiplayer/client';
+import { inviteFromLocation, joinRoom, storedName, storeName } from '@features/multiplayer/connect';
 import { CLIENT_SLICES } from './clientSlices';
 import { openGallery, type Gallery } from './gallery';
 import { SIM_SLICES } from './simSlices';
@@ -25,7 +30,7 @@ import { SIM_SLICES } from './simSlices';
 declare global {
   interface Window {
     /** Debug / test handle. */
-    __iso?: { client: ClientCore; ready: Promise<void>; errors: string[]; gallery?: Gallery };
+    __iso?: { client: ClientCore; ready: Promise<void>; errors: string[]; gallery?: Gallery; multiplayer?: MultiplayerControl };
   }
 }
 
@@ -49,7 +54,22 @@ async function main(): Promise<void> {
   const autostart = params.has('autostart');
   const demo = params.has('demo');
   const gallery = params.has('gallery');
-  const client = new ClientCore(conn, root, { skipIntro: autostart || demo || gallery });
+  // Single player is a session of one: a loopback sequencer paces the simulation. An invite link
+  // joins a friend's game instead: this simulation then follows the host's (docs/MULTIPLAYER_PLAN.md).
+  const invite = inviteFromLocation();
+  let session: SessionPort = new LoopbackSession();
+  let joinError: string | null = null;
+  if (invite) {
+    const name = params.get('name') ?? storedName();
+    storeName(name);
+    try {
+      session = await joinRoom(invite, name);
+    } catch (err) {
+      joinError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  const client = new ClientCore(conn, root, { skipIntro: autostart || demo || gallery || invite !== null, session });
+  session.start();
   const quality = params.get('quality');
   if (quality === 'low' || quality === 'medium' || quality === 'high') client.settings.set('quality', quality);
   const models = params.get('models');
@@ -63,6 +83,8 @@ async function main(): Promise<void> {
     client.settings.set('portraits', on.includes('portraits'));
   }
   for (const register of CLIENT_SLICES) register(client);
+  const multiplayer = registerMultiplayer(client);
+  if (joinError) void client.ui.dialogs.alert('Could not join', `The connection to your friend's game could not be opened (${joinError}). You can play on your own instead.`);
   client.render.attach(client.ui.canvas);
   // The start-up pack is awaited before the first city is shown; the other packs follow in the
   // background and rebuild the models that were drawn procedurally until then.
@@ -85,7 +107,7 @@ async function main(): Promise<void> {
     if (demo) await loadDemoCity(client);
     if (gallery && window.__iso) window.__iso.gallery = await openGallery(client, params);
   })();
-  window.__iso = { client, ready, errors };
+  window.__iso = { client, ready, errors, multiplayer };
   await ready;
 }
 

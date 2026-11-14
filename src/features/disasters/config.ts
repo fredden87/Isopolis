@@ -93,10 +93,15 @@ export const FLOOD = {
   maxDepth: 3,
 } as const;
 
-/** Moving disasters: speeds in tiles per step (a step is 2 ticks). */
-export const TORNADO = { speed: 0.6, minPath: 30, maxPath: 60, wobble: 0.5 } as const;
-export const CYCLONE = { speed: 0.5, wobble: 0.15, damage: 0.45 } as const;
-export const MOSSBACK = { speed: 0.4, minPath: 20, maxPath: 40, maxAge: 700 } as const;
+/**
+ * Moving disasters: speeds in tiles per step (a step is 2 ticks). Headings are integer angles,
+ * 256 steps per turn (`@core/sim` sinA / cosA, deterministic in every browser); `wobble` is the
+ * full range of the random turn per step in those units (20 ≈ 0.5 rad, 6 ≈ 0.15 rad, 8 ≈ 0.2 rad),
+ * `aimSpread` the range around the aim at the coast (16 ≈ 0.4 rad).
+ */
+export const TORNADO = { speed: 0.6, minPath: 30, maxPath: 60, wobble: 20 } as const;
+export const CYCLONE = { speed: 0.5, wobble: 6, aimSpread: 16, damage: 0.45 } as const;
+export const MOSSBACK = { speed: 0.4, minPath: 20, maxPath: 40, maxAge: 700, wobble: 8 } as const;
 
 /** Earthquake: magnitude 5–8; share of buildings destroyed near the epicentre. */
 export const QUAKE = { shakeSteps: 8, fireChance: 0.25, networkShare: 0.25 } as const;

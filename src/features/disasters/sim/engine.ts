@@ -6,7 +6,7 @@
  */
 import { fail, ok, type CommandResult } from '@core/bus';
 import { DIRS4, S_BURNING, S_DISABLED, SURFACE_RUBBLE, WATER_SALT, type Layer, type Structure } from '@core/grid';
-import type { SimCore } from '@core/sim';
+import { ANGLE_STEPS, angleOf, cosA, dist, dist2, sinA, wrapAngle, type SimCore } from '@core/sim';
 import { CrimeQ } from '@features/crime/contracts';
 import { PopulationQ } from '@features/population/contracts';
 import { PortsQ } from '@features/ports/contracts';
@@ -310,7 +310,7 @@ export class DisasterEngine {
     if (tile !== undefined && world.isWater(tile)) return fail('Tornadoes touch down on land');
     const site = tile ?? this.randomLand();
     if (site < 0) return fail('There is no land for a tornado');
-    const heading = this.sim.rng.next() * Math.PI * 2;
+    const heading = this.sim.rng.int(ANGLE_STEPS);
     const travel = this.sim.rng.range(TORNADO.minPath, TORNADO.maxPath);
     this.start('tornado', site, { x: world.xOf(site) + 0.5, y: world.yOf(site) + 0.5, heading, travel, last: -1 });
     this.destroyTile(site);
@@ -335,7 +335,7 @@ export class DisasterEngine {
     const ey = world.yOf(epi) + 0.5;
     const share = (magnitude - 4.5) * 0.06;
     const reach = world.size * 0.75;
-    const falloff = (x: number, y: number): number => Math.max(0.2, 1 - Math.hypot(x - ex, y - ey) / reach);
+    const falloff = (x: number, y: number): number => Math.max(0.2, 1 - dist(x - ex, y - ey) / reach);
     for (const s of this.sortedStructures()) {
       if (this.isProtected(s)) continue;
       const p = Math.min(0.9, share * 1.6 * falloff(s.x + s.w / 2, s.y + s.h / 2));
@@ -369,7 +369,7 @@ export class DisasterEngine {
     const ty = tile !== undefined ? world.yOf(tile) + 0.5 : size / 2;
     const x = world.xOf(from) + 0.5;
     const y = world.yOf(from) + 0.5;
-    const heading = Math.atan2(ty - y, tx - x) + (this.sim.rng.next() - 0.5) * 0.4;
+    const heading = wrapAngle(angleOf(tx - x, ty - y) + Math.round((this.sim.rng.next() - 0.5) * CYCLONE.aimSpread));
     this.start('cyclone', from, { x, y, heading, travel: size * 1.5, phase: 0, ox: world.xOf(from), oy: world.yOf(from), last: -1 });
     return ok({ tile: from });
   }
@@ -444,8 +444,9 @@ export class DisasterEngine {
     for (let y = Math.floor(cy - r); y <= Math.ceil(cy + r); y++) {
       for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
         if (!world.inBounds(x, y)) continue;
-        const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
-        if (d > r) continue;
+        const d2 = dist2(x + 0.5 - cx, y + 0.5 - cy);
+        if (d2 > r * r) continue;
+        const d = Math.sqrt(d2);
         const v = Math.round(255 * (1 - d / (r + 1)));
         const i = world.idx(x, y);
         if (v > (this.radiation.data[i] ?? 0)) this.radiation.set(i, v);
@@ -492,11 +493,11 @@ export class DisasterEngine {
     const ax = world.xOf(airport);
     const ay = world.yOf(airport);
     let site = -1;
-    if (tile !== undefined && Math.hypot(world.xOf(tile) - ax, world.yOf(tile) - ay) <= AIR_CRASH.range) site = tile;
+    if (tile !== undefined && dist2(world.xOf(tile) - ax, world.yOf(tile) - ay) <= AIR_CRASH.range * AIR_CRASH.range) site = tile;
     for (let k = 0; k < 40 && site < 0; k++) {
       const x = ax + this.sim.rng.range(-AIR_CRASH.range, AIR_CRASH.range);
       const y = ay + this.sim.rng.range(-AIR_CRASH.range, AIR_CRASH.range);
-      if (world.inBounds(x, y) && Math.hypot(x - ax, y - ay) <= AIR_CRASH.range) site = world.idx(x, y);
+      if (world.inBounds(x, y) && dist2(x - ax, y - ay) <= AIR_CRASH.range * AIR_CRASH.range) site = world.idx(x, y);
     }
     if (site < 0) site = airport;
     this.start('airCrash', site, { travel: AIR_CRASH.steps });
@@ -544,7 +545,7 @@ export class DisasterEngine {
     const from = tile !== undefined ? this.nearest(shore, tile) : this.sim.rng.pick(shore);
     const x = world.xOf(from) + 0.5;
     const y = world.yOf(from) + 0.5;
-    const heading = Math.atan2(ty - y, tx - x);
+    const heading = angleOf(tx - x, ty - y);
     const travel = this.sim.rng.range(MOSSBACK.minPath, MOSSBACK.maxPath);
     this.start('mossback', from, { x, y, heading, travel, phase: 0, ox: world.xOf(from), oy: world.yOf(from), last: -1 });
     return ok({ tile: from });
@@ -595,9 +596,9 @@ export class DisasterEngine {
   private stepTornado(a: ActiveDisaster): void {
     const world = this.sim.world;
     const rng = this.sim.rng;
-    a.heading += (rng.next() - 0.5) * TORNADO.wobble;
-    a.x += Math.cos(a.heading) * TORNADO.speed;
-    a.y += Math.sin(a.heading) * TORNADO.speed;
+    a.heading = wrapAngle(a.heading + Math.round((rng.next() - 0.5) * TORNADO.wobble));
+    a.x += cosA(a.heading) * TORNADO.speed;
+    a.y += sinA(a.heading) * TORNADO.speed;
     a.travel -= TORNADO.speed;
     const tx = Math.floor(a.x);
     const ty = Math.floor(a.y);
@@ -618,9 +619,9 @@ export class DisasterEngine {
   private stepCyclone(a: ActiveDisaster): void {
     const world = this.sim.world;
     const rng = this.sim.rng;
-    a.heading += (rng.next() - 0.5) * CYCLONE.wobble;
-    a.x += Math.cos(a.heading) * CYCLONE.speed;
-    a.y += Math.sin(a.heading) * CYCLONE.speed;
+    a.heading = wrapAngle(a.heading + Math.round((rng.next() - 0.5) * CYCLONE.wobble));
+    a.x += cosA(a.heading) * CYCLONE.speed;
+    a.y += sinA(a.heading) * CYCLONE.speed;
     a.travel -= CYCLONE.speed;
     const tx = Math.floor(a.x);
     const ty = Math.floor(a.y);
@@ -658,10 +659,10 @@ export class DisasterEngine {
       this.finish(a);
       return;
     }
-    if (a.phase === 2) a.heading = Math.atan2(a.oy + 0.5 - a.y, a.ox + 0.5 - a.x);
-    else a.heading += (rng.next() - 0.5) * 0.2;
-    a.x += Math.cos(a.heading) * MOSSBACK.speed;
-    a.y += Math.sin(a.heading) * MOSSBACK.speed;
+    if (a.phase === 2) a.heading = angleOf(a.ox + 0.5 - a.x, a.oy + 0.5 - a.y);
+    else a.heading = wrapAngle(a.heading + Math.round((rng.next() - 0.5) * MOSSBACK.wobble));
+    a.x += cosA(a.heading) * MOSSBACK.speed;
+    a.y += sinA(a.heading) * MOSSBACK.speed;
     const tx = Math.floor(a.x);
     const ty = Math.floor(a.y);
     if (!world.inBounds(tx, ty)) {
@@ -1067,7 +1068,7 @@ export class DisasterEngine {
       enabled: s.enabled,
       kinds,
       active: s.active.map((a) => a.kind),
-      actors: s.active.filter((a) => MOVERS.includes(a.kind)).map((a) => ({ kind: a.kind, x: a.x, y: a.y, heading: a.heading })),
+      actors: s.active.filter((a) => MOVERS.includes(a.kind)).map((a) => ({ kind: a.kind, x: a.x, y: a.y, heading: (a.heading * 2 * Math.PI) / ANGLE_STEPS })),
       units: s.units.map((u) => ({ unit: u.unit, tile: u.tile })),
       available: { fire: this.available('fire'), police: this.available('police') },
     };

@@ -207,6 +207,35 @@ grade, stable shadows and new water (`docs/GRAPHICS_PLAN.md`). The same views be
 > [!TIP]
 > To explore a finished city first, use **File ▸ Load demo city** or open `/?demo`.
 
+## Play with friends
+
+Two to eight friends can build **one shared city** together, in real time, with no account and no
+game server.
+
+1. Open your city and choose **Multiplayer ▸ Play with friends…**. Enter your name and press
+   **Host this city**.
+2. Press **Copy invite link** and send the link to your friends. Whoever opens it joins your city
+   where it is, even while the clock runs.
+3. Build together. Everyone spends from the same treasury (the Budget window shows who spent what),
+   and everyone sees the others' cursors and the tool they hold. Press <kbd>Enter</kbd> to chat.
+
+The host controls the speed and the room (**Multiplayer ▸ Players**): roles (builder or viewer),
+whether anyone may change the speed or the players vote, who may take out bonds and pass
+ordinances, and whether guests may start disasters. Only the host saves the shared city and can load
+a saved one into the running game; a guest can keep a copy with **File ▸ Save**. If a guest's tab
+closes, opening the link again brings them back as the same player.
+
+How it works: every browser runs the whole simulation, and only commands travel; the host's game
+puts them in order. Each month every player's game checks that its city is identical to the host's,
+and fixes itself if not. Players connect directly (WebRTC) after meeting through public Nostr
+relays; the room password stays in the link's `#` part and is never sent to a server.
+
+> [!NOTE]
+> Behind strict firewalls (some offices, mobile networks) a direct connection can fail. Then either
+> add a TURN server when you build the game (`VITE_TURN_URLS`, `VITE_TURN_USERNAME`,
+> `VITE_TURN_CREDENTIAL`; see [`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md)), or run the small relay
+> server in [`server/`](server/) on your own machine and build the game with `VITE_RELAY_URL`.
+
 ## Controls
 
 | Input | Action |
@@ -315,6 +344,7 @@ Measured by the soak test, headless:
 | [`GAMEPLAY_NOTES.md`](GAMEPLAY_NOTES.md) | Formulas and constants as built, and how the balance was tuned |
 | [`KNOWN_DIFFERENCES.md`](KNOWN_DIFFERENCES.md) | Deliberate deviations and simplifications |
 | [`docs/PLAN.md`](docs/PLAN.md) · [`docs/PROGRESS.md`](docs/PROGRESS.md) · [`docs/DECISIONS.md`](docs/DECISIONS.md) | Build plan, progress log and design decisions |
+| [`docs/MULTIPLAYER_PLAN.md`](docs/MULTIPLAYER_PLAN.md) · [`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md) | Co-op multiplayer: lockstep design, protocol, measured numbers; running the relay and TURN yourself |
 | [`docs/BLENDER_ASSETS_PLAN.md`](docs/BLENDER_ASSETS_PLAN.md) | The crafted models: pipeline, asset contract, budgets with measured numbers, how to profile on real hardware |
 
 ---

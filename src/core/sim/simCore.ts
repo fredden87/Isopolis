@@ -3,7 +3,7 @@
  * grid, clock, RNG, buses, scheduler, structures, treasury, read models, inspection
  * and persistence. It contains no feature logic.
  */
-import { CommandBus, fail, ok, type CommandDef, type CommandResult, type LoggedCommand } from '../bus/commands';
+import { CommandBus, fail, NO_ACTOR, ok, type CommandDef, type CommandResult, type LoggedCommand } from '../bus/commands';
 import { EventBus } from '../bus/events';
 import { QueryRegistry } from '../bus/queries';
 import { Grid, MAP_SIZES, WATER_FRESH, WATER_NONE, WATER_SALT } from '../grid/grid';
@@ -35,6 +35,7 @@ import { Hasher } from './hash';
 import { InspectRegistry } from './inspect';
 import { ReadModels } from './readModels';
 import { StructureStore } from './structureStore';
+import { formatInt } from './detMath';
 import { Treasury } from './treasury';
 
 export interface City {
@@ -45,10 +46,18 @@ export interface City {
 }
 
 interface UndoRecord {
+  /** Player who ran the command (session roster id). */
+  actor: number;
   month: number;
   cells: Array<{ layer: Layer; i: number; old: number; final: number }>;
   structures: number[];
   refund: number;
+}
+
+/** See SimCore.saveVolatile. Plain data. */
+export interface VolatileState {
+  undo: Array<{ actor: number; month: number; refund: number; structures: number[]; cells: Array<[string, number, number, number]> }>;
+  notices: Array<[string, number]>;
 }
 
 export const DEFAULT_NEW_GAME: NewGameOptions = {
@@ -77,11 +86,22 @@ export class SimCore {
   /** Player commands since the last new game / load, when `recordCommands` is on. */
   commandLog: LoggedCommand[] = [];
   recordCommands = false;
+  /**
+   * Names of the players of a multiplayer session, by player id (`core.setPlayer`). Part of the
+   * state, so a notice that names a player reads the same in every simulation. Empty in single
+   * player, where notices never name anyone.
+   */
+  readonly players = new Map<number, string>();
   /** Returns the current population for save metadata; the population slice sets it. */
   populationProbe: () => number = () => 0;
 
-  private undoRecord: UndoRecord | null = null;
+  /** The last undoable command of each player (docs/MULTIPLAYER_PLAN.md step 1.8). */
+  private undoRecords = new Map<number, UndoRecord>();
   private fundsBefore = 0;
+  /** Funds when the current player command started, and what each player spent this month. */
+  private spendStart = 0;
+  private spentThisMonth = new Map<number, number>();
+  private spendingMonth = -1;
   private noticeLast = new Map<string, number>();
   private locksVersionSeen = -1;
 
@@ -107,7 +127,8 @@ export class SimCore {
     this.treasury.reset(diff.funds);
     this.treasury.free = true;
     this.city = { name: opts.name, founded: false, difficulty: diff.id, seed: opts.seed };
-    this.undoRecord = null;
+    this.undoRecords.clear();
+    this.spentThisMonth.clear();
     this.commandLog = [];
     this.noticeLast.clear();
     this.structures.clearLocks();
@@ -132,6 +153,7 @@ export class SimCore {
     const clock = this.clock;
     clock.tick++;
     if (clock.isMonthStart) {
+      if (this.players.size > 0) this.recordSpending(NO_ACTOR, 0);
       this.events.emit(CoreEvents.MonthStarted, { year: clock.year, month: clock.month, index: clock.monthIndex });
       if (clock.isYearStart) {
         this.events.emit(CoreEvents.YearStarted, { year: clock.year });
@@ -154,6 +176,11 @@ export class SimCore {
    * are suppressed while the tag's cooldown (default 12 months) is running.
    */
   notify(notice: Notice): boolean {
+    // Multiplayer: name the player whose command caused it (deterministic: it travels with the command).
+    if (notice.by === undefined) {
+      const by = this.actorName();
+      if (by) notice = { ...notice, by };
+    }
     if (notice.tag) {
       const last = this.noticeLast.get(notice.tag);
       const now = this.clock.monthIndex;
@@ -219,7 +246,8 @@ export class SimCore {
   private applySave(save: SaveData): void {
     this.world.reset(save.core.size, save.core.seaLevel);
     this.structures.clear();
-    this.undoRecord = null;
+    this.undoRecords.clear();
+    this.spentThisMonth.clear();
     this.commandLog = [];
     this.noticeLast.clear();
     this.structures.clearLocks();
@@ -241,10 +269,70 @@ export class SimCore {
       h.str(layer.id).bytes(layer.data);
     }
     h.json(this.structures.save());
+    // Only multiplayer cities have players, so single-player hashes are unchanged.
+    if (this.players.size > 0) h.str('players').json([...this.players.entries()].sort((a, b) => a[0] - b[0]));
     for (const s of [...this.persistence.all()].sort((a, b) => (a.key < b.key ? -1 : 1))) {
       h.str(s.key).json(s.save());
     }
     return h.digest();
+  }
+
+  /**
+   * State that is not in save files but shapes the future: the undo record of each player and
+   * the notice cooldowns. A player who joins a running game gets it with the snapshot, so their
+   * simulation continues exactly like the host's (docs/MULTIPLAYER_PLAN.md step 3.3).
+   */
+  saveVolatile(): VolatileState {
+    const undo: VolatileState['undo'] = [];
+    for (const rec of [...this.undoRecords.values()].sort((a, b) => a.actor - b.actor)) {
+      undo.push({
+        actor: rec.actor,
+        month: rec.month,
+        refund: rec.refund,
+        structures: [...rec.structures],
+        cells: rec.cells.map((c) => [c.layer.id, c.i, c.old, c.final] as [string, number, number, number]),
+      });
+    }
+    return { undo, notices: [...this.noticeLast.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)) };
+  }
+
+  /** Restores what saveVolatile returned (after a load of the matching save). */
+  loadVolatile(v: VolatileState): void {
+    this.undoRecords.clear();
+    for (const rec of v.undo ?? []) {
+      const cells: UndoRecord['cells'] = [];
+      for (const [id, i, old, final] of rec.cells) {
+        if (this.world.hasLayer(id)) cells.push({ layer: this.world.layer(id), i, old, final });
+      }
+      this.undoRecords.set(rec.actor, { actor: rec.actor, month: rec.month, refund: rec.refund, structures: [...rec.structures], cells });
+    }
+    this.noticeLast.clear();
+    for (const [tag, month] of v.notices ?? []) this.noticeLast.set(tag, month);
+  }
+
+  /**
+   * The parts of `hash()` one by one (core header, each persisted layer, structures, each slice
+   * serializer), to find which part differs when two simulations diverge.
+   */
+  hashBySlice(): Record<string, string> {
+    const out: Record<string, string> = {};
+    out['core'] = new Hasher()
+      .num(this.world.size)
+      .num(this.world.seaLevel)
+      .num(this.clock.tick)
+      .num(this.clock.startYear)
+      .json(this.rng.state)
+      .json(this.city)
+      .json(this.treasury.save())
+      .digest();
+    for (const layer of this.world.layers.values()) {
+      if (layer.spec.persist === false) continue;
+      out[`layer:${layer.id}`] = new Hasher().bytes(layer.data).digest();
+    }
+    out['structures'] = new Hasher().json(this.structures.save()).digest();
+    if (this.players.size > 0) out['players'] = new Hasher().json([...this.players.entries()].sort((a, b) => a[0] - b[0])).digest();
+    for (const s of this.persistence.all()) out[`slice:${s.key}`] = new Hasher().json(s.save()).digest();
+    return out;
   }
 
   // ---------------------------------------------------------------- internals
@@ -253,29 +341,52 @@ export class SimCore {
     this.commands.hooks = {
       guard: (def) => (def.when === 'founded' && !this.city.founded ? 'Found the city first' : null),
       before: (def, source) => {
+        if (source === 'player') this.spendStart = this.treasury.funds;
         if (source !== 'player' || !def.undoable) return;
         this.world.journal = [];
         this.structures.journal = [];
         this.fundsBefore = this.treasury.funds;
       },
-      after: (def, source, result) => {
+      after: (def, source, result, actor) => {
         // Lock changes made by a command reach the toolbar even while the clock is paused.
         if (this.structures.locksVersion !== this.locksVersionSeen) this.publishLocks(false);
         if (source !== 'player') return;
-        if (def.undoable) this.closeJournal(result.ok);
-        else if (result.ok && def.name !== CoreCommands.Inspect.name && def.name !== CoreCommands.Hash.name) {
-          if (def.name !== CoreCommands.SetSpeed.name && def.name !== CoreCommands.Save.name) this.undoRecord = null;
+        if (result.ok && this.players.size > 0) this.recordSpending(actor, this.spendStart - this.treasury.funds);
+        if (def.undoable) this.closeJournal(result.ok, actor);
+        else if (result.ok && def.net !== 'local' && def.name !== CoreCommands.SetSpeed.name && def.name !== CoreCommands.SetPlayer.name) {
+          // Another change by the same player ends their chance to undo; other players keep theirs.
+          this.undoRecords.delete(actor);
         }
       },
     };
   }
 
-  /** Called by the worker host for player commands, so they can be logged for replays. */
-  logCommand(name: string, payload: unknown): void {
-    if (this.recordCommands) this.commandLog.push({ tick: this.clock.tick, name, payload });
+  /** Adds to a player's spending this month and publishes the read model (multiplayer only). */
+  private recordSpending(actor: number, amount: number): void {
+    const month = this.clock.monthIndex;
+    if (month !== this.spendingMonth) {
+      this.spendingMonth = month;
+      this.spentThisMonth.clear();
+    }
+    if (amount !== 0 && actor >= 0) this.spentThisMonth.set(actor, (this.spentThisMonth.get(actor) ?? 0) + amount);
+    const players = [...this.players.entries()]
+      .map(([id, name]) => ({ id, name, spent: this.spentThisMonth.get(id) ?? 0 }))
+      .sort((a, b) => a.id - b.id);
+    this.models.set(CoreModels.Spending, { year: this.clock.year, month: this.clock.month, players });
   }
 
-  private closeJournal(success: boolean): void {
+  /** Name of the player behind the command being executed, or null (single player, simulation). */
+  actorName(): string | null {
+    const a = this.commands.actor;
+    return a >= 0 ? (this.players.get(a) ?? null) : null;
+  }
+
+  /** Called by the worker host for player commands, so they can be logged for replays. */
+  logCommand(name: string, payload: unknown, actor = 0): void {
+    if (this.recordCommands) this.commandLog.push({ tick: this.clock.tick, actor, name, payload });
+  }
+
+  private closeJournal(success: boolean, actor: number): void {
     const cells = this.world.journal ?? [];
     const structures = this.structures.journal ?? [];
     this.world.journal = null;
@@ -291,22 +402,21 @@ export class SimCore {
       s.add(c.i);
       out.push({ layer: c.layer, i: c.i, old: c.old, final: c.layer.data[c.i] ?? 0 });
     }
-    this.undoRecord = {
+    this.undoRecords.set(actor, {
+      actor,
       month: this.clock.monthIndex,
       cells: out,
       structures,
       refund: this.fundsBefore - this.treasury.funds,
-    };
+    });
   }
 
   private undo(): CommandResult<{ refund: number }> {
-    const rec = this.undoRecord;
-    if (!rec) return fail('Nothing to undo');
-    if (rec.month !== this.clock.monthIndex) {
-      this.undoRecord = null;
-      return fail('Too late to undo: the month has ended');
-    }
-    this.undoRecord = null;
+    const actor = this.commands.actor;
+    const rec = this.undoRecords.get(actor);
+    if (!rec) return fail(this.undoRecords.size > 0 ? 'Nothing of yours to undo' : 'Nothing to undo');
+    this.undoRecords.delete(actor);
+    if (rec.month !== this.clock.monthIndex) return fail('Too late to undo: the month has ended');
     for (const id of rec.structures) this.structures.remove(id, 'undo', false);
     for (let k = rec.cells.length - 1; k >= 0; k--) {
       const c = rec.cells[k]!;
@@ -341,13 +451,31 @@ export class SimCore {
       if (!def) return fail(`Unknown structure: ${key}`);
       const lock = this.lockReason(key);
       if (lock) return fail(lock);
-      if (!this.treasury.canAfford(def.cost)) return fail(`Not enough funds (needs ¤${def.cost.toLocaleString('en-US')})`);
+      if (!this.treasury.canAfford(def.cost)) return fail(`Not enough funds (needs ¤${formatInt(def.cost)})`);
       const s = this.structures.place(key, x, y);
       if (typeof s === 'string') return fail(s);
       this.treasury.spend(def.cost, 'build');
+      // Multiplayer: a landmark built by a friend makes the news ("Mira opened the Larkspur Metro").
+      const by = this.actorName();
+      if (by && def.category !== 'zone' && def.category !== 'utility' && def.cost >= 400) {
+        this.notify({ text: `${by} opened the ${def.name}.`, kind: 'info', tile: this.world.idx(x, y) });
+      }
       return ok({ id: s.id }, def.cost);
     });
     c.handle(CoreCommands.Undo, () => this.undo());
+    c.handle(CoreCommands.DebugDesync, ({ funds }) => {
+      const n = Math.floor(Number(funds));
+      if (!Number.isFinite(n) || n === 0) return fail('Give a non-zero amount');
+      this.treasury.earn(n, 'debug');
+      return ok();
+    });
+    c.handle(CoreCommands.SetPlayer, ({ id, name }) => {
+      if (!Number.isInteger(id) || id < 0 || id > 255) return fail('Bad player id');
+      const n = String(name ?? '').trim().slice(0, 24);
+      if (n) this.players.set(id, n);
+      else this.players.delete(id);
+      return ok();
+    });
     c.handle(CoreCommands.Save, () => ok(this.save()));
     c.handle(CoreCommands.Load, (save) => {
       try {
@@ -414,10 +542,10 @@ export class SimCore {
       if (s.state & S_BURNING) flags.push('on fire');
       if (s.state & S_DISABLED) flags.push('not operating');
       rows.push({ group: 'Building', label: 'Status', value: flags.length ? flags.join(', ') : 'operating' });
-      if (s.pop > 0) rows.push({ group: 'Building', label: 'Residents', value: s.pop.toLocaleString('en-US') });
-      if (s.jobs > 0) rows.push({ group: 'Building', label: 'Jobs', value: s.jobs.toLocaleString('en-US') });
-      if (s.powerUse > 0) rows.push({ group: 'Building', label: 'Power draw', value: `${s.powerUse.toLocaleString('en-US')} kW` });
-      if (s.waterUse > 0) rows.push({ group: 'Building', label: 'Water draw', value: `${s.waterUse.toLocaleString('en-US')} kL/mo` });
+      if (s.pop > 0) rows.push({ group: 'Building', label: 'Residents', value: formatInt(s.pop) });
+      if (s.jobs > 0) rows.push({ group: 'Building', label: 'Jobs', value: formatInt(s.jobs) });
+      if (s.powerUse > 0) rows.push({ group: 'Building', label: 'Power draw', value: `${formatInt(s.powerUse)} kW` });
+      if (s.waterUse > 0) rows.push({ group: 'Building', label: 'Water draw', value: `${formatInt(s.waterUse)} kL/mo` });
       if (def?.maintenance) rows.push({ group: 'Building', label: 'Upkeep', value: `¤${def.maintenance}/mo` });
     }, 0);
   }
@@ -425,7 +553,7 @@ export class SimCore {
 
 /** Convenience for slices: wraps a handler so it only runs while the player can afford `cost`. */
 export function charge<R>(sim: SimCore, cost: number, category: string, run: () => CommandResult<R>): CommandResult<R> {
-  if (!sim.treasury.canAfford(cost)) return fail(`Not enough funds (needs ¤${cost.toLocaleString('en-US')})`);
+  if (!sim.treasury.canAfford(cost)) return fail(`Not enough funds (needs ¤${formatInt(cost)})`);
   const result = run();
   if (result.ok) sim.treasury.spend(cost, category);
   return result;
