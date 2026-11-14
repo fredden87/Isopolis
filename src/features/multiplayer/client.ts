@@ -184,10 +184,22 @@ export function registerClient(client: ClientCore): MultiplayerControl {
   const leave = (): void => {
     if (!session) return;
     if (session instanceof HostSession) {
-      void ui.dialogs.confirm('Stop hosting', 'Your friends will be disconnected. The city stays on this computer.', 'Stop hosting', true).then((yes) => {
-        if (!yes || !session) return;
-        session.leave();
-        location.reload();
+      const hosted = session;
+      void ui.dialogs.confirm('Stop hosting', 'Your friends will be disconnected. You keep playing this city on your own.', 'Stop hosting', true).then((yes) => {
+        if (!yes || session !== hosted) return;
+        hosted.leave();
+        // The city carries on in single player: the sequencer goes back to a loopback session.
+        const solo = new LoopbackSession(undefined, hosted.sequencer);
+        client.sim.useSession(solo, { hashes: false });
+        solo.start();
+        off?.();
+        off = null;
+        session = null;
+        invite = null;
+        cursors.setRoster([]);
+        refreshBadge();
+        for (const fn of rosterListeners) fn();
+        ui.toast('You are playing on your own again', 'info');
       });
       return;
     }

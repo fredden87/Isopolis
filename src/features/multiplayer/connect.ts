@@ -67,7 +67,13 @@ export function inviteFromLocation(loc: Pick<Location, 'search' | 'hash'> = loca
   if (!room || !/^[0-9a-f]{8,64}$/i.test(room)) return null;
   const t = params.get('transport');
   const transport: TransportKind = t === 'local' ? t : 'p2p';
-  return { room: room.toLowerCase(), password: decodeURIComponent(loc.hash.replace(/^#/, '')), transport };
+  let password = loc.hash.replace(/^#/, '');
+  try {
+    password = decodeURIComponent(password);
+  } catch {
+    // a damaged fragment: use it as it is (joining then fails with a clear message)
+  }
+  return { room: room.toLowerCase(), password, transport };
 }
 
 /** Starts hosting the city that is being played. */
@@ -96,15 +102,18 @@ function roomStore(): Storage | null {
 export async function joinRoom(invite: Invite, name: string): Promise<GuestSession> {
   const store = roomStore();
   const key = STORAGE_PREFIX + invite.room;
-  const stored = store?.getItem(key);
-  const playerId = stored !== null && stored !== undefined && /^\d+$/.test(stored) ? Number(stored) : undefined;
+  const stored = store?.getItem(key) ?? '';
+  const m = /^(\d+):([0-9a-z]+)$/.exec(stored);
+  const playerId = m ? Number(m[1]) : undefined;
+  const token = m ? m[2] : undefined;
   const t = await openTransport(invite.transport, invite.room, invite.password);
   return new GuestSession(t, {
     name,
     playerId,
-    remember: (id) => {
+    token,
+    remember: (id, secret) => {
       try {
-        store?.setItem(key, String(id));
+        store?.setItem(key, `${id}:${secret}`);
       } catch {
         // storage full or blocked: a reconnect then gets a new id
       }

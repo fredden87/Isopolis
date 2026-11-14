@@ -64,7 +64,8 @@ export class SimClient {
   /** Resolves when the first snapshot has arrived. */
   readonly ready: Promise<void>;
 
-  private nextId = 1;
+  /** Command numbers start at a random point, so a reloaded page never reuses an earlier page's numbers. */
+  private nextId = 1 + Math.floor(Math.random() * 1e9);
   private pending = new Map<number, (r: CommandResult<unknown>) => void>();
   private stateListeners: Array<(s: SimState, prev: SimState) => void> = [];
   private snapshotListeners: Array<(reason: SnapshotMsg['reason']) => void> = [];

@@ -3,7 +3,7 @@
  * grid, clock, RNG, buses, scheduler, structures, treasury, read models, inspection
  * and persistence. It contains no feature logic.
  */
-import { CommandBus, fail, ok, type CommandDef, type CommandResult, type LoggedCommand } from '../bus/commands';
+import { CommandBus, fail, NO_ACTOR, ok, type CommandDef, type CommandResult, type LoggedCommand } from '../bus/commands';
 import { EventBus } from '../bus/events';
 import { QueryRegistry } from '../bus/queries';
 import { Grid, MAP_SIZES, WATER_FRESH, WATER_NONE, WATER_SALT } from '../grid/grid';
@@ -128,6 +128,7 @@ export class SimCore {
     this.treasury.free = true;
     this.city = { name: opts.name, founded: false, difficulty: diff.id, seed: opts.seed };
     this.undoRecords.clear();
+    this.spentThisMonth.clear();
     this.commandLog = [];
     this.noticeLast.clear();
     this.structures.clearLocks();
@@ -152,6 +153,7 @@ export class SimCore {
     const clock = this.clock;
     clock.tick++;
     if (clock.isMonthStart) {
+      if (this.players.size > 0) this.recordSpending(NO_ACTOR, 0);
       this.events.emit(CoreEvents.MonthStarted, { year: clock.year, month: clock.month, index: clock.monthIndex });
       if (clock.isYearStart) {
         this.events.emit(CoreEvents.YearStarted, { year: clock.year });
@@ -245,6 +247,7 @@ export class SimCore {
     this.world.reset(save.core.size, save.core.seaLevel);
     this.structures.clear();
     this.undoRecords.clear();
+    this.spentThisMonth.clear();
     this.commandLog = [];
     this.noticeLast.clear();
     this.structures.clearLocks();

@@ -57,11 +57,14 @@ export interface NetSnapshot {
 
 export type NetMessage =
   /** Guest → host, first message. */
-  | { t: 'hello'; name: string; protocol: number; build: string; playerId?: number; ping: number }
+  /** `playerId` + `token`: rejoin as that player (the token came with the earlier welcome). */
+  | { t: 'hello'; name: string; protocol: number; build: string; playerId?: number; token?: string; ping: number }
   /** Host → guest: who you are, the room, and the snapshot to start from (frames after `frame` follow). */
   | {
       t: 'welcome';
       playerId: number;
+      /** Secret for rejoining as this player (kept by the guest with the player id). */
+      token: string;
       roster: RosterEntry[];
       options: RoomOptions;
       snapshot: NetSnapshot;

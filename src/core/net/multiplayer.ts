@@ -11,6 +11,7 @@
  * the host, which compares them with its own and resyncs a guest that differs (step 3.2).
  */
 import { fail, type CommandResult } from '../bus/commands';
+import { commandNet } from '../bus/commands';
 import { Hasher } from '../sim/hash';
 import { SPEEDS } from '../tick/clock';
 import type { FollowerSnapshot, FrameMsg, SimState, ToClient } from '../worker/protocol';
@@ -19,7 +20,7 @@ import { DEFAULT_ROOM_OPTIONS, PROTOCOL_VERSION, type Intent, type NetMessage, t
 import { inputDelayFor, MAX_PLAYERS, PLAYER_COLORS, refusal, SPEED_COMMAND } from './rules';
 import { Sequencer } from './sequencer';
 import type { ClientPort, LoopbackSession, SessionPort } from './session';
-import type { PeerId, Transport } from './transport';
+import { randomPassword, type PeerId, type Transport } from './transport';
 
 export type SessionStatus = 'solo' | 'hosting' | 'connecting' | 'joined' | 'refused' | 'lost';
 
@@ -60,6 +61,14 @@ const ACK_MS = 1000;
 const GUEST_HASHES_KEPT = 48;
 /** Chat text limit. */
 const CHAT_MAX = 240;
+/** Largest intent payload the host accepts (JSON characters). */
+const PAYLOAD_MAX = 512 * 1024;
+/** A guest is resynced at most this often. */
+const RESYNC_MIN_MS = 10000;
+/** The host measures each guest's round trip this often (input delay follows it and the speed). */
+const PING_MS = 2000;
+/** A lost guest asks to rejoin this often. */
+const REJOIN_MS = 5000;
 
 /** A short digest of a per-slice report: equal digests mean equal states. */
 function digestOf(slices: Record<string, string>): string {
@@ -99,6 +108,7 @@ interface Peer {
   rtt: number;
   /** A resync is on its way (do not send another). */
   resyncing: boolean;
+  lastResync: number;
 }
 
 // ---------------------------------------------------------------- host
@@ -106,6 +116,7 @@ interface Peer {
 export class HostSession extends Emitter implements MultiplayerSession {
   readonly player = 0;
   readonly role: Role = 'host';
+  readonly autosave = true;
   status: SessionStatus = 'hosting';
   roster: RosterEntry[];
   options: RoomOptions = { ...DEFAULT_ROOM_OPTIONS };
@@ -119,6 +130,11 @@ export class HostSession extends Emitter implements MultiplayerSession {
   private nextSnapshot = 1;
   private hostCommand: number | null = null;
   private votes = new Map<number, number>();
+  /** Secret per player for rejoining as them. */
+  private tokens = new Map<number, string>();
+  /** Guest hash reports for ticks the host has not reached yet. */
+  private pendingChecks = new Map<number, Array<{ peer: Peer; hash: string }>>();
+  private lastPing = 0;
   private stopTimer: (() => void) | null = null;
   private pumping = false;
 
@@ -221,6 +237,10 @@ export class HostSession extends Emitter implements MultiplayerSession {
       this.hashes.set(msg.tick, msg.slices);
       this.hashOrder.push(msg.tick);
       while (this.hashOrder.length > HASHES_KEPT) this.hashes.delete(this.hashOrder.shift()!);
+      // Reports from guests that got to this month first.
+      const waiting = this.pendingChecks.get(msg.tick);
+      this.pendingChecks.delete(msg.tick);
+      for (const w of waiting ?? []) if (this.peers.get(w.peer.id) === w.peer) this.checkHash(w.peer, msg.tick, w.hash);
     }
   }
 
@@ -242,6 +262,12 @@ export class HostSession extends Emitter implements MultiplayerSession {
   private tick(): void {
     this.pump();
     this.checkSlowGuests();
+    const now = this.now();
+    if (now - this.lastPing >= PING_MS) {
+      this.lastPing = now;
+      for (const p of this.peers.values()) if (p.live) this.transport.send(p.id, { t: 'ping', at: now });
+      this.updateInputDelay();
+    }
   }
 
   private emitFrame(frame: FrameMsg): void {
@@ -274,7 +300,8 @@ export class HostSession extends Emitter implements MultiplayerSession {
     const peer = this.peers.get(from);
     switch (msg.t) {
       case 'hello':
-        void this.welcome(from, msg);
+        // A player already in the game (or being welcomed) does not get a second roster entry.
+        if (!peer) void this.welcome(from, msg);
         return;
       case 'ping':
         this.transport.send(from, { t: 'pong', at: msg.at });
@@ -307,9 +334,11 @@ export class HostSession extends Emitter implements MultiplayerSession {
       case 'cursor':
         this.relayCursor(peer.player, msg.tile, msg.tool, from);
         break;
-      case 'vote':
-        this.vote(peer.player, msg.speed);
+      case 'vote': {
+        const role = this.roster.find((r) => r.id === peer.player)?.role;
+        if (this.options.speed === 'vote' && role !== 'viewer') this.vote(peer.player, msg.speed);
         break;
+      }
       default:
         break;
     }
@@ -324,7 +353,11 @@ export class HostSession extends Emitter implements MultiplayerSession {
       });
       return;
     }
-    let entry = hello.playerId !== undefined ? this.roster.find((r) => r.id === hello.playerId && r.id !== 0 && !r.online) : undefined;
+    // Rejoining as an earlier player needs the token that player got with their welcome.
+    let entry =
+      hello.playerId !== undefined && hello.token !== undefined && this.tokens.get(hello.playerId) === hello.token
+        ? this.roster.find((r) => r.id === hello.playerId && r.id !== 0 && !r.online)
+        : undefined;
     if (!entry) {
       if (this.roster.filter((r) => r.online).length >= MAX_PLAYERS) {
         this.transport.send(from, { t: 'refuse', code: 'full', reason: `The room is full (${MAX_PLAYERS} players).` });
@@ -337,7 +370,9 @@ export class HostSession extends Emitter implements MultiplayerSession {
     entry.name = cleanName(hello.name, `Player ${entry.id + 1}`);
     entry.online = true;
     for (const [pid, p] of this.peers) if (p.player === entry.id && pid !== from) this.peers.delete(pid);
-    const peer: Peer = { id: from, player: entry.id, live: false, ackFrame: 0, ackAt: this.now(), rtt: 50, resyncing: false };
+    const peer: Peer = { id: from, player: entry.id, live: false, ackFrame: 0, ackAt: this.now(), rtt: 50, resyncing: false, lastResync: -Infinity };
+    let token = this.tokens.get(entry.id);
+    if (!token) this.tokens.set(entry.id, (token = randomPassword()));
     this.peers.set(from, peer);
     // Names in notices come from the simulation (deterministic): tell every simulation the name.
     this.sequencer.submit({ player: 0, seq: 0, name: 'core.setPlayer', payload: { id: entry.id, name: entry.name } });
@@ -346,6 +381,7 @@ export class HostSession extends Emitter implements MultiplayerSession {
     this.transport.send(from, {
       t: 'welcome',
       playerId: entry.id,
+      token,
       roster: this.roster,
       options: this.options,
       snapshot: this.toNet(snapshot),
@@ -387,6 +423,16 @@ export class HostSession extends Emitter implements MultiplayerSession {
     const name = String(intent?.name ?? '');
     const seq = Number(intent?.seq);
     if (!entry || !name || !Number.isFinite(seq)) return;
+    // Only commands that every simulation runs at a tick: never a host command (new game, load)
+    // or a local one (they would replace or change the city outside the rules).
+    if (commandNet(name) !== 'replicated') {
+      this.transport.send(peer.id, { t: 'rejected', seq, error: 'Only the host can do that' });
+      return;
+    }
+    if (JSON.stringify(intent.payload ?? null).length > PAYLOAD_MAX) {
+      this.transport.send(peer.id, { t: 'rejected', seq, error: 'That command is too large' });
+      return;
+    }
     if (name === SPEED_COMMAND && this.options.speed === 'vote' && entry.role !== 'viewer') {
       this.vote(entry.id, Number((intent.payload as { speed?: unknown } | null)?.speed));
       this.transport.send(peer.id, { t: 'rejected', seq, error: 'Your vote for the speed was counted' });
@@ -402,8 +448,18 @@ export class HostSession extends Emitter implements MultiplayerSession {
 
   private checkHash(peer: Peer, tick: number, hash: string): void {
     const own = this.hashes.get(tick);
-    if (!own || peer.resyncing) return;
-    if (digestOf(own) === hash) return;
+    if (!own) {
+      // The guest got to this month before the host's own simulation: check when the host does.
+      if (tick > (this.hashOrder.at(-1) ?? -1)) {
+        const list = this.pendingChecks.get(tick) ?? [];
+        if (list.length < MAX_PLAYERS) list.push({ peer, hash });
+        this.pendingChecks.set(tick, list);
+        while (this.pendingChecks.size > 64) this.pendingChecks.delete(this.pendingChecks.keys().next().value!);
+      }
+      return;
+    }
+    if (peer.resyncing || digestOf(own) === hash) return;
+    if (this.now() - peer.lastResync < RESYNC_MIN_MS) return;
     const entry = this.roster.find((r) => r.id === peer.player);
     console.warn(`Desync with ${entry?.name ?? peer.player} at tick ${tick}: resyncing (the guest logs which parts differed)`);
     this.emit({ type: 'desync', player: peer.player, tick });
@@ -412,6 +468,7 @@ export class HostSession extends Emitter implements MultiplayerSession {
 
   private async resync(peer: Peer, reason: 'desync' | 'load' | 'behind', check?: { tick: number; slices: Record<string, string> }): Promise<void> {
     peer.resyncing = true;
+    peer.lastResync = this.now();
     const snapshot = await this.takeSnapshot();
     if (this.peers.get(peer.id) !== peer) return;
     this.transport.send(peer.id, { t: 'resync', reason, snapshot: this.toNet(snapshot), frame: snapshot.extra.frame, ...(check ? { check } : {}) });
@@ -441,7 +498,11 @@ export class HostSession extends Emitter implements MultiplayerSession {
       if (!p.live || p.resyncing) continue;
       const pending = this.history.find((h) => h.frame.seq > p.ackFrame);
       if (pending && now - pending.at > BEHIND_MS && now - p.ackAt < BEHIND_MS) void this.resync(p, 'behind');
-      else if (now - p.ackAt > BEHIND_MS * 2) this.peerLeft(p.id);
+      else if (now - p.ackAt > BEHIND_MS * 2) {
+        // Silent for a minute: drop the guest, and tell it (it will try to rejoin).
+        this.transport.send(p.id, { t: 'bye' });
+        this.peerLeft(p.id);
+      }
     }
   }
 
@@ -534,13 +595,19 @@ export interface GuestOptions {
   build?: string;
   /** Player id from an earlier visit to this room (reconnect, step 3.4). */
   playerId?: number;
-  /** Called with the id the host gave us, to remember it for a reconnect. */
-  remember?(playerId: number): void;
+  /** Rejoin token from the earlier visit. */
+  token?: string;
+  /** Called with the id and token the host gave us, to remember them for a reconnect. */
+  remember?(playerId: number, token: string): void;
   now?: () => number;
 }
 
 export class GuestSession extends Emitter implements MultiplayerSession {
   player = 0;
+  /** The city is the host's: no autosave over this player's own slot. */
+  readonly autosave = false;
+  private token: string | undefined;
+  private lastRejoin = 0;
   role: Role = 'builder';
   status: SessionStatus = 'connecting';
   roster: RosterEntry[] = [];
@@ -561,6 +628,7 @@ export class GuestSession extends Emitter implements MultiplayerSession {
   ) {
     super();
     this.now = opts.now ?? (() => performance.now());
+    this.token = opts.token;
     transport.onMessage = (from, msg) => this.receive(from, msg);
     transport.onPeerJoin = (peer) => this.sayHello(peer);
     transport.onPeerLeave = (peer) => {
@@ -596,7 +664,12 @@ export class GuestSession extends Emitter implements MultiplayerSession {
   private sayHello(peer: PeerId): void {
     if (this.status === 'joined' || this.status === 'refused' || this.helloSent.has(peer)) return;
     this.helloSent.add(peer);
-    this.transport.send(peer, { t: 'hello', name: this.opts.name, protocol: PROTOCOL_VERSION, build: this.opts.build ?? BUILD_ID, playerId: this.opts.playerId, ping: this.now() });
+    this.sendHello(peer);
+  }
+
+  private sendHello(peer: PeerId): void {
+    const rejoin = this.status === 'lost' ? { playerId: this.player, token: this.token } : { playerId: this.opts.playerId, token: this.token };
+    this.transport.send(peer, { t: 'hello', name: this.opts.name, protocol: PROTOCOL_VERSION, build: this.opts.build ?? BUILD_ID, ...rejoin, ping: this.now() });
   }
 
   submit(id: number, name: string, payload: unknown): void {
@@ -633,6 +706,12 @@ export class GuestSession extends Emitter implements MultiplayerSession {
   }
 
   private heartbeat(): void {
+    // Lost the host (it dropped us, or left and came back): keep asking to rejoin as the same player.
+    if (this.status === 'lost' && this.host && this.now() - this.lastRejoin >= REJOIN_MS) {
+      this.lastRejoin = this.now();
+      this.sendHello(this.host);
+      return;
+    }
     if (this.status !== 'joined' || !this.host || !this.client) return;
     // Frames the simulation has received (not just this session): a slow worker shows as behind.
     const state = this.client.state();
@@ -642,12 +721,14 @@ export class GuestSession extends Emitter implements MultiplayerSession {
 
   private receive(from: PeerId, msg: NetMessage): void {
     if (msg.t === 'welcome') {
-      if (this.status === 'joined') return;
+      if (this.status === 'joined' || this.status === 'refused') return;
+      if (this.status === 'lost' && from !== this.host) return;
       this.host = from;
       this.joinWith(msg);
       return;
     }
     if (msg.t === 'refuse') {
+      if (this.status === 'joined') return;
       this.status = 'refused';
       this.emit({ type: 'status', status: 'refused', detail: msg.reason });
       return;
@@ -700,7 +781,8 @@ export class GuestSession extends Emitter implements MultiplayerSession {
 
   private joinWith(w: Extract<NetMessage, { t: 'welcome' }>): void {
     this.player = w.playerId;
-    this.opts.remember?.(w.playerId);
+    this.token = w.token;
+    this.opts.remember?.(w.playerId, w.token);
     this.client?.post({ t: 'net', player: w.playerId, hashes: true });
     this.client?.post({ t: 'loadSnapshot', snapshot: w.snapshot as FollowerSnapshot, reason: 'join' });
     this.lastFrame = w.frame;

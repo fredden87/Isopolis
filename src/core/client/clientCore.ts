@@ -274,7 +274,8 @@ export class ClientCore {
 
     // Autosave every in-game year.
     sim.events.on(CoreEvents.YearStarted, () => {
-      if (settings.get('autosave') && sim.state.founded) void this.saveTo(AUTOSAVE_SLOT, true);
+      // A guest's city is the host's: it must not replace the player's own autosave.
+      if (settings.get('autosave') && sim.state.founded && sim.session.autosave !== false) void this.saveTo(AUTOSAVE_SLOT, true);
     });
 
     this.installFileMenu();

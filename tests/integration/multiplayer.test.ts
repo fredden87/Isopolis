@@ -53,10 +53,18 @@ async function host(hub: MemoryHub, name = 'Mira', now?: () => number): Promise<
   return { conn, client, transport, session };
 }
 
+const tokens = new Map<number, string>();
+
 async function guest(hub: MemoryHub, name: string, opts: { playerId?: number; build?: string } = {}): Promise<GuestPlayer> {
   const conn = localConnection(SIM_SLICES, { seed: 777 });
   const transport = hub.join();
-  const session = new GuestSession(transport, { name, playerId: opts.playerId, build: opts.build });
+  const session = new GuestSession(transport, {
+    name,
+    playerId: opts.playerId,
+    token: opts.playerId !== undefined ? tokens.get(opts.playerId) : undefined,
+    build: opts.build,
+    remember: (id, token) => tokens.set(id, token),
+  });
   const client = new SimClient(conn, { session });
   session.start();
   cleanup.push(() => {
@@ -294,6 +302,28 @@ describe('multiplayer sessions (phases 2 and 3)', () => {
     h.session.voteSpeed(2);
     await until('the vote to pass', () => h.client.state.speed === 2);
   }, 60000);
+
+  it('a guest cannot send host or local commands, and a second hello does not add a player', async () => {
+    const hub = new MemoryHub();
+    const h = await host(hub);
+    const g = await guest(hub, 'Ola');
+    await until('the guest to join', () => g.session.status === 'joined');
+    const before = h.conn.sim.hash();
+    // A modified guest sends a new game and a money hack straight to the host.
+    const results: unknown[] = [];
+    g.client.session.attach({ post: () => undefined, resolve: (_id, r) => results.push(r), state: () => g.client.state });
+    g.transport.send('host', { t: 'intent', intent: { player: 1, seq: 9001, name: 'core.newGame', payload: { size: 64, seed: 99 } } });
+    g.transport.send('host', { t: 'intent', intent: { player: 1, seq: 9002, name: 'core.debugDesync', payload: { funds: 1e9 } } });
+    g.transport.send('host', { t: 'hello', name: 'Ola again', protocol: 1, build: 'x', ping: 0 });
+    g.transport.send('host', { t: 'hello', name: 'Impostor', protocol: 1, build: 'x', playerId: 1, ping: 0 });
+    await until('the refusals', () => results.length === 2);
+    expect(results).toEqual([
+      { ok: false, error: 'Only the host can do that' },
+      { ok: false, error: 'Only the host can do that' },
+    ]);
+    expect(h.conn.sim.hash()).toBe(before);
+    expect(h.session.roster).toHaveLength(2);
+  }, 30000);
 
   it('a viewer sends nothing and builders cannot use host-only commands', async () => {
     const hub = new MemoryHub();

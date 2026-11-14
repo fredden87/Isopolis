@@ -409,3 +409,16 @@ the status column of the plan first when resuming.
   "co-op features in the game" drives all of it through the UI; screenshots
   `docs/screenshots/19-multiplayer-host.png` and `20-multiplayer-guest.png`.
 - Step 3.5 measured: snapshot 0.32 MB (demo city), loads in 12 ms; numbers in the plan.
+- Second fresh review (phases 2, 3, 5): 2 Major, 8 Minor, 3 nitpicks; single player confirmed
+  unchanged. Fixed: guests can only send replicated commands (no new game, load or local commands);
+  "Stop hosting" keeps playing the city alone instead of reloading; a second hello from a live peer is
+  ignored and rejoining needs the token from the welcome; a dropped guest is told and keeps asking to
+  rejoin; a joined guest ignores `refuse`; raw votes count only in vote rooms and not from viewers;
+  the host re-pings every 2 s and the input delay follows speed changes; guest hashes that arrive
+  before the host's are checked later; resyncs at most every 10 s per guest; guests do not autosave
+  over their own slot; spending resets with the city; command numbers start at a random point; a
+  damaged invite fragment no longer stops start-up; intent payloads are capped at 512 KB.
+- Warp in the browser worker (demo city, `scripts/measure-warp.mjs`, disasters off, 12 s windows,
+  interleaved): new build 4,009 / 4,053 / 4,077 ticks/s. The baseline build stalled at the city's
+  budget recall in each browser run (1,148 / 1,196 / 1,264 ticks/s over the window), so the fair
+  comparison is the headless one above (equal within 2 %).
