@@ -8,7 +8,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --external:ws --outfile=dist/server.js",
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --external:ws --tsconfig=tsconfig.json --outfile=dist/server.js",
     "start": "node dist/server.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

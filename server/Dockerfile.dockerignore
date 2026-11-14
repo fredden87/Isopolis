@@ -1,0 +1,8 @@
+# Build context of server/Dockerfile (the repository root): only what the relay bundles.
+*
+!server/package.json
+!server/package-lock.json
+!server/tsconfig.json
+!server/src
+!src/core
+!src/features/*/contracts.ts

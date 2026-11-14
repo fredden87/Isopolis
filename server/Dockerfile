@@ -8,7 +8,10 @@ FROM node:22-alpine AS build
 WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --no-audit --no-fund
+# The sequencer and protocol from src/core, and the slices' command definitions (their contracts).
 COPY src/core /app/src/core
+COPY src/features /app/src/features
+COPY server/tsconfig.json ./
 COPY server/src ./src
 RUN npm run build
 
