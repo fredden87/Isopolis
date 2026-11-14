@@ -422,3 +422,13 @@ the status column of the plan first when resuming.
   interleaved): new build 4,009 / 4,053 / 4,077 ticks/s. The baseline build stalled at the city's
   budget recall in each browser run (1,148 / 1,196 / 1,264 ticks/s over the window), so the fair
   comparison is the headless one above (equal within 2 %).
+
+## Phase 4 merged; final check (2026-11-14)
+
+- Phase 4 (self-hosted relay) was built by a subagent in its own worktree against the frozen
+  interfaces and merged fast-forward (commits 7fc0fbf..0113d26); details in the plan and
+  docs/SELF_HOSTING.md. Manual run: relay on 127.0.0.1, game built with VITE_RELAY_URL, two
+  Chromium pages hosting and joining through it, both hashes `d111d235` at tick 746.
+- `npm run check` (now including `test:server`): exit 0. 392 unit and integration tests, 25 relay
+  tests, soak 3 tests (109,436 residents, as before multiplayer), 25 end-to-end tests (the 17
+  pre-existing ones unchanged, 6 multiplayer, determinism in Chromium, Firefox and WebKit).
