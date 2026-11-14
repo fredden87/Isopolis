@@ -16,6 +16,7 @@ import { h, int, money } from '../ui/dom';
 import { UiCore } from '../ui/shell';
 import { brushTool, dragTool, pointTool, structureTool, type BrushToolOptions, type DragToolOptions, type StructureToolOptions, type ToolHost } from '../ui/toolKit';
 import type { PointerInfo, Tool } from '../ui/tools';
+import type { SessionPort } from '../net/session';
 import type { SimConnection } from '../worker/protocol';
 import type { ClientWorld } from './clientWorld';
 import { Settings, type Models, type Quality } from './settings';
@@ -32,6 +33,8 @@ export interface ClientBootOptions {
   /** Skip the New City dialog on start (tests, `?autostart`). */
   skipIntro?: boolean;
   storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
+  /** The session to play in; default a loopback session (single player) that is not paced. */
+  session?: SessionPort;
 }
 
 const ICONS = {
@@ -64,7 +67,7 @@ export class ClientCore {
   constructor(conn: SimConnection, root: HTMLElement, opts: ClientBootOptions = {}) {
     this.boot = { skipIntro: opts.skipIntro ?? false };
     this.settings = new Settings(opts.storage === undefined ? safeStorage() : opts.storage);
-    this.sim = new SimClient(conn);
+    this.sim = new SimClient(conn, { session: opts.session });
     this.world = this.sim.world;
     this.render = new RenderCore(this.world);
     this.ui = new UiCore(root, {
@@ -258,7 +261,8 @@ export class ClientCore {
       else if (notice.kind === 'good') this.audio.play('notify');
     });
     sim.onSnapshot((reason) => {
-      if (reason !== 'init') {
+      // A resync (multiplayer) replaces the city with the same city: keep the log and the tool.
+      if (reason !== 'init' && reason !== 'sync') {
         ui.status.clearLog();
         ui.tools.set(null);
       }

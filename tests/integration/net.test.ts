@@ -4,8 +4,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { LoggedCommand } from '@core/bus';
+import { SimClient } from '@core/client';
+import { Sequencer } from '@core/net';
 import { saveFromJson, saveToJson } from '@core/persistence';
-import { createSim } from '@core/worker';
+import { CoreCommands, type SimCore } from '@core/sim';
+import { createSim, localConnection } from '@core/worker';
 import { Mayor, planFor } from '@features/demo-city/sim/mayor';
 import { SIM_SLICES } from '../../src/app/simSlices';
 
@@ -56,4 +59,165 @@ describe('load continuity under play (step 0.7)', () => {
     expect(k).toBe(later.length);
     expect(b.hash()).toBe(a.hash());
   }, 60000);
+});
+
+// ---------------------------------------------------------------- phase 1: sequencer and followers
+
+/** Two followers fed by one sequencer, with a hand-driven wall clock. */
+function lockstep(extra: (sim: SimCore) => void = () => undefined) {
+  let time = 0;
+  const a = localConnection([...SIM_SLICES, extra]);
+  const b = localConnection([...SIM_SLICES, extra]);
+  a.onMessage = () => undefined;
+  b.onMessage = () => undefined;
+  const seq = new Sequencer({
+    now: () => time,
+    emit: (frame) => {
+      a.host.receive(structuredClone(frame));
+      b.host.receive(structuredClone(frame));
+    },
+  });
+  let n = 0;
+  const send = (name: string, payload?: unknown, player = 0): void => void seq.submit({ player, seq: ++n, name, payload });
+  /** Advances wall time in 16 ms pumps, reporting follower A to the sequencer each time. */
+  const play = (ms: number): void => {
+    for (let t = 0; t < ms; t += 16) {
+      time += 16;
+      seq.report(a.host.state());
+      seq.pump();
+    }
+    seq.report(a.host.state());
+  };
+  for (const c of [a, b]) c.sim.newGame({ size: 64, seed: 5, terrain: { flat: true }, difficulty: 0 });
+  seq.report(a.host.state());
+  return { a, b, seq, send, play };
+}
+
+describe('sequencer and followers (step 1.9)', () => {
+  it('replaying a recorded command stream through the sequencer gives the hash of executing it directly', async () => {
+    const direct = createSim(SIM_SLICES);
+    direct.newGame({ size: 64, seed: 31, terrain: { flat: true }, difficulty: 0, startYear: 1990 });
+    direct.found();
+    const log: LoggedCommand[] = [];
+    let acting = false;
+    const original = direct.commands.executeByName.bind(direct.commands);
+    direct.commands.executeByName = (name, payload, source, actor) => {
+      if (acting) log.push({ tick: direct.clock.tick, name, payload: structuredClone(payload) });
+      return original(name, payload, source, actor);
+    };
+    const mayor = new Mayor(direct, planFor(64));
+    acting = true;
+    mayor.start();
+    acting = false;
+    for (let m = 0; m < 36; m++) {
+      direct.run(24);
+      acting = true;
+      mayor.month();
+      acting = false;
+    }
+
+    const conn = localConnection(SIM_SLICES);
+    const client = new SimClient(conn);
+    await client.ready;
+    await client.exec(CoreCommands.NewGame, { size: 64, seed: 31, terrain: { flat: true }, difficulty: 0, startYear: 1990 });
+    await client.exec(CoreCommands.Found, undefined);
+    await client.exec(CoreCommands.SetSpeed, { speed: 0 });
+    let now = 0;
+    for (const c of log) {
+      if (c.tick > now) {
+        const r = await client.exec(CoreCommands.Step, { ticks: c.tick - now });
+        if (!r.ok) throw new Error(r.error);
+        now = r.data.tick;
+      }
+      await client.exec({ name: c.name, undoable: false, when: 'any' }, c.payload);
+    }
+    const end = await client.exec(CoreCommands.Step, { ticks: 36 * 24 - now });
+    expect(end.ok && end.data.tick).toBe(36 * 24);
+    expect(client.state.late).toBe(0);
+    const hash = await client.exec(CoreCommands.Hash, undefined);
+    expect(hash.ok && hash.data).toBe(direct.hash());
+  }, 60000);
+
+  it('rapid commands while paused apply at once and keep their order', () => {
+    const { a, b, send } = lockstep();
+    send('core.found');
+    send('core.setSpeed', { speed: 0 });
+    const t0 = a.sim.clock.tick;
+    for (const name of ['One', 'Two', 'Three', 'Four']) send('core.rename', { name });
+    expect(a.sim.city.name).toBe('Four');
+    expect(a.sim.clock.tick).toBe(t0);
+    for (let k = 0; k < 20; k++) send('transport.build', { kind: 'road', tiles: [a.sim.world.idx(10 + k, 10)] });
+    expect(a.sim.world.surface.data[a.sim.world.idx(29, 10)]).not.toBe(0);
+    expect(b.sim.hash()).toBe(a.sim.hash());
+    expect(a.host.state().late + b.host.state().late).toBe(0);
+  });
+
+  it('a pause from inside a tick stops every follower and the sequencer on the same tick', () => {
+    const PAUSE_AT = 100;
+    const { a, b, seq, send, play } = lockstep((sim) => {
+      sim.systems.add({
+        id: 'test.pause',
+        phase: 11,
+        every: 1,
+        run: () => {
+          if (sim.clock.tick === PAUSE_AT) sim.commands.execute(CoreCommands.SetSpeed, { speed: 0 });
+        },
+      });
+    });
+    send('core.found');
+    send('core.setSpeed', { speed: 3 }); // Sprint, 24 ticks per second
+    play(3000);
+    expect(a.sim.clock.tick).toBeGreaterThanOrEqual(50);
+    play(4000);
+    expect(a.sim.clock.tick).toBe(PAUSE_AT);
+    expect(b.sim.clock.tick).toBe(PAUSE_AT);
+    expect(seq.running).toBe(false);
+    const limit = seq.limit;
+    play(2000);
+    expect(seq.limit).toBe(limit);
+    // Built while paused: applies at once on both, at the pause tick.
+    send('transport.build', { kind: 'road', tiles: [a.sim.world.idx(5, 5), a.sim.world.idx(6, 5)] });
+    expect(a.sim.clock.tick).toBe(PAUSE_AT);
+    expect(b.sim.hash()).toBe(a.sim.hash());
+    send('core.setSpeed', { speed: 3 });
+    play(2000);
+    expect(a.sim.clock.tick).toBeGreaterThan(PAUSE_AT + 20);
+    play(1000);
+    expect(b.sim.clock.tick).toBe(a.sim.clock.tick);
+    expect(b.sim.hash()).toBe(a.sim.hash());
+    expect(a.host.state().late + b.host.state().late).toBe(0);
+  });
+
+  it('commands at speed land on the same tick in every follower, and Step moves the limit past itself', () => {
+    const { a, b, seq, send, play } = lockstep();
+    send('core.found');
+    send('core.setSpeed', { speed: 2 });
+    for (let k = 0; k < 30; k++) {
+      play(100 + (k % 3) * 37);
+      send('transport.build', { kind: 'road', tiles: [a.sim.world.idx(3 + k, 20)] });
+    }
+    send('core.step', { ticks: 240 });
+    expect(seq.limit).toBeGreaterThanOrEqual(a.sim.clock.tick);
+    send('core.rename', { name: 'After the step' });
+    play(500);
+    expect(a.sim.city.name).toBe('After the step');
+    expect(b.sim.clock.tick).toBe(a.sim.clock.tick);
+    expect(b.sim.hash()).toBe(a.sim.hash());
+    expect(a.host.state().late + b.host.state().late).toBe(0);
+  });
+
+  it('undo is per player: only the record of the player who built can be undone', () => {
+    const { a, send } = lockstep();
+    send('core.found');
+    send('core.setSpeed', { speed: 0 });
+    const funds = a.sim.treasury.funds;
+    send('transport.build', { kind: 'road', tiles: [a.sim.world.idx(8, 8), a.sim.world.idx(9, 8)] }, 1);
+    expect(a.sim.treasury.funds).toBeLessThan(funds);
+    const mine = a.sim.commands.executeByName('core.undo', undefined, 'player', 2);
+    expect(mine).toEqual({ ok: false, error: 'Nothing of yours to undo' });
+    const theirs = a.sim.commands.executeByName('core.undo', undefined, 'player', 1);
+    expect(theirs.ok).toBe(true);
+    expect(a.sim.treasury.funds).toBe(funds);
+    expect(a.sim.commands.executeByName('core.undo', undefined, 'player', 1)).toEqual({ ok: false, error: 'Nothing to undo' });
+  });
 });

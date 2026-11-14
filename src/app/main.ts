@@ -14,6 +14,7 @@
  *   ?demo             load the demo city at start-up
  */
 import { ClientCore } from '@core/client';
+import { LoopbackSession } from '@core/net';
 import { setCityShading } from '@core/render';
 import { CoreCommands } from '@core/sim';
 import { localConnection, workerConnection, type SimConnection } from '@core/worker';
@@ -49,7 +50,10 @@ async function main(): Promise<void> {
   const autostart = params.has('autostart');
   const demo = params.has('demo');
   const gallery = params.has('gallery');
-  const client = new ClientCore(conn, root, { skipIntro: autostart || demo || gallery });
+  // Single player is a session of one: a loopback sequencer paces the simulation (docs/MULTIPLAYER_PLAN.md).
+  const session = new LoopbackSession();
+  const client = new ClientCore(conn, root, { skipIntro: autostart || demo || gallery, session });
+  session.start();
   const quality = params.get('quality');
   if (quality === 'low' || quality === 'medium' || quality === 'high') client.settings.set('quality', quality);
   const models = params.get('models');

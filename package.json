@@ -23,7 +23,8 @@
   "dependencies": {
     "n8ao": "^2.0.2",
     "postprocessing": "^6.39.6",
-    "three": "^0.170.0"
+    "three": "^0.170.0",
+    "trystero": "0.26.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

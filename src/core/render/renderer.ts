@@ -170,6 +170,8 @@ export class RenderCore {
       this.camera.setBounds(world.size);
       this.uniforms.uWorldSize.value = world.size;
       this.particles.clearEmitters();
+      // A resync (multiplayer) keeps the camera where the player was looking.
+      if (reason === 'sync') return;
       if (reason !== 'init' || this.camera.target.x === 32) {
         const c = world.size / 2;
         this.camera.focus(c, c, this.heightAt(c, c), true);

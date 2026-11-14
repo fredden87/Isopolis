@@ -71,7 +71,7 @@ export const CoreEvents = {
 };
 
 export const CoreCommands = {
-  NewGame: defineCommand<Partial<NewGameOptions>, void>('core.newGame', { when: 'any' }),
+  NewGame: defineCommand<Partial<NewGameOptions>, void>('core.newGame', { when: 'any', net: 'host' }),
   /** Ends terrain-edit mode: the clock starts and building is allowed. */
   Found: defineCommand<void, void>('core.found', { when: 'any' }),
   SetSpeed: defineCommand<{ speed: number }, void>('core.setSpeed', { when: 'any' }),
@@ -80,15 +80,26 @@ export const CoreCommands = {
   PlaceStructure: defineCommand<{ key: string; x: number; y: number }, { id: number }>('core.placeStructure', {
     undoable: true,
   }),
+  /** Multiplayer: the name of a player, for notices that name them (sent by the host's session). */
+  SetPlayer: defineCommand<{ id: number; name: string }, void>('core.setPlayer', { when: 'any' }),
   /** Reverts the last undoable player command if it happened in the current month. */
   Undo: defineCommand<void, { refund: number }>('core.undo'),
-  Save: defineCommand<void, SaveData>('core.save', { when: 'any' }),
-  Load: defineCommand<SaveData, void>('core.load', { when: 'any' }),
-  Inspect: defineCommand<{ i: number }, InspectResult>('core.inspect', { when: 'any' }),
+  Save: defineCommand<void, SaveData>('core.save', { when: 'any', net: 'local' }),
+  Load: defineCommand<SaveData, void>('core.load', { when: 'any', net: 'host' }),
+  Inspect: defineCommand<{ i: number }, InspectResult>('core.inspect', { when: 'any', net: 'local' }),
   /** Returns the deterministic state hash (tests, e2e save/load comparison). */
-  Hash: defineCommand<void, string>('core.hash', { when: 'any' }),
-  /** Advances the simulation by `ticks` immediately (e2e tests and tools; ignores the speed setting). */
+  Hash: defineCommand<void, string>('core.hash', { when: 'any', net: 'local' }),
+  /**
+   * Advances the simulation by `ticks` immediately (e2e tests and tools; ignores the speed
+   * setting). Replicated, so every player's simulation steps at the same tick; the sequencer
+   * moves its frame limit past the step, and only the host may send it in multiplayer.
+   */
   Step: defineCommand<{ ticks: number }, { tick: number }>('core.step'),
+  /**
+   * Test hook for the multiplayer resync (docs/MULTIPLAYER_PLAN.md phase 3): adds funds to this
+   * player's simulation only, which makes it diverge from everyone else's on purpose.
+   */
+  DebugDesync: defineCommand<{ funds: number }, void>('core.debugDesync', { when: 'any', net: 'local' }),
 };
 
 export interface PerfModel {

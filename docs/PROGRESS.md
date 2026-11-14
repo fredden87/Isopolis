@@ -355,3 +355,38 @@ the status column of the plan first when resuming.
 - `tests/integration/net.test.ts`: load at tick 300 + same commands = same hash every month to 600.
 - No golden hash was hard-coded anywhere, so no expectation changed.
 - Warp after phase 0 (same script): 1,994 / 2,020 / 1,989 ticks/s (median 1,994, within noise).
+
+## Phase 1: tick-stamped commands with a loopback sequencer (done)
+
+- Every command has a network mode (`replicated` default, `local`, `host`); `SimClient.exec` routes by
+  the declared mode, looked up by name. Undo is one record per player.
+- `SimHost` is a follower: frames `{seq, upTo, cmds}`; a command runs when the clock shows its tick;
+  **a paused follower applies queued commands at once** (every follower pauses at the same tick, so
+  the outcome is the same everywhere, and the sequencer never needs to stamp below its limit).
+- `Sequencer` owns pacing (the old worker loop's accumulator at fixed speeds; at Warp the limit runs
+  0.25–2 s of ticks ahead of the pacing follower, scaled to how often the main thread pumps).
+- `LoopbackSession` in `app/main.ts`; tests and tools that make a `SimClient` without a session get
+  an unpaced loopback (old `localConnection` semantics).
+- Verified: 386 unit and integration tests; the unchanged Chromium e2e suite (17 tests, 8.7 min,
+  "demo city at Warp speed: 0.32 ms per tick"); Warp headless, interleaved with the baseline build
+  on the same machine: baseline host loop 1,771 / 1,820 / 1,765 ticks/s, sequencer 2,371 / 2,396 /
+  2,351 ticks/s (8 s windows, `scripts/measure-warp-node.ts`).
+- Bug found and fixed on the way: a stale frame limit after a city was loaded outside the frame
+  stream stamped a command below the clock (`late: 1`); the sequencer now raises its limit to any
+  reported follower tick.
+
+## Phase 2/3 groundwork (in progress)
+
+- `core/net/transport.ts` (Transport, MemoryHub, BroadcastTransport), `trysteroTransport.ts`
+  (Trystero 0.26.0, pinned, loaded on demand), `multiplayer.ts` (HostSession, GuestSession),
+  `rules.ts` (roles, colours, input delay). Worker: `snapshotReq`, `loadSnapshot`, per-slice
+  `hashAt` reports. SimCore: `saveVolatile/loadVolatile` (undo records, notice cooldowns),
+  `players` (names for attribution; hashed only when non-empty, so single-player hashes are
+  unchanged), `core.setPlayer`, `core.debugDesync` (local, test hook).
+- `tests/integration/multiplayer.test.ts` (7 tests, in-process host and guests): join and build,
+  late join while running at Warp, forced divergence found and resynced within a month, rejoin with
+  the same id, version refusal, host load into a live session, roles.
+- Bug found and fixed: in-process, posting a frame to the host's own simulation could emit the next
+  frame before the first reached the guests, so a guest dropped a frame (a lost `Step` diverged the
+  city). The host now sends to guests and the history first. Resynced guests now learn the results
+  of their commands that the snapshot already contains.

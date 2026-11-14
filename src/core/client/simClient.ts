@@ -1,7 +1,8 @@
 /** Client-side connection to the simulation: commands out; world mirror, read models and events in. */
-import type { CommandDef, CommandResult } from '../bus/commands';
+import { commandNet, type CommandDef, type CommandResult } from '../bus/commands';
 import { EventBus } from '../bus/events';
 import type { ModelDef } from '../bus/queries';
+import { LoopbackSession, type SessionPort } from '../net/session';
 import type { DiffMsg, SimConnection, SimState, SnapshotMsg, ToClient } from '../worker/protocol';
 import { ClientWorld } from './clientWorld';
 
@@ -17,6 +18,9 @@ const EMPTY_STATE: SimState = {
   seaLevel: 0,
   difficulty: 1,
   seed: 1,
+  frame: 0,
+  upTo: 0,
+  late: 0,
 };
 
 export class ClientModels {
@@ -64,19 +68,59 @@ export class SimClient {
   private snapshotListeners: Array<(reason: SnapshotMsg['reason']) => void> = [];
   private resolveReady: () => void = () => undefined;
 
-  constructor(private readonly conn: SimConnection) {
+  /** The session this client plays in (a loopback sequencer in single player). */
+  session: SessionPort;
+
+  constructor(
+    private readonly conn: SimConnection,
+    opts: { session?: SessionPort } = {},
+  ) {
     this.ready = new Promise((resolve) => (this.resolveReady = resolve));
+    this.session = opts.session ?? new LoopbackSession();
+    this.session.attach({
+      post: (msg) => conn.post(msg),
+      resolve: (id, result) => this.settle(id, result),
+      state: () => this.state,
+    });
     conn.onMessage = (msg) => this.receive(msg);
-    conn.post({ t: 'hello' });
+    conn.post({ t: 'hello', player: this.session.player });
   }
 
-  /** Sends a command to the simulation and resolves with its result. */
+  /**
+   * Sends a command and resolves with its result. Routing follows the command's declared
+   * network mode (by name): `local` commands go straight to this player's simulation,
+   * `replicated` ones through the session's sequencer, `host` ones between frames.
+   */
   exec<P, R>(def: CommandDef<P, R>, payload: P): Promise<CommandResult<R>> {
     const id = this.nextId++;
     return new Promise((resolve) => {
       this.pending.set(id, resolve as (r: CommandResult<unknown>) => void);
-      this.conn.post({ t: 'cmd', id, name: def.name, payload });
+      const net = commandNet(def.name);
+      if (net === 'local') this.conn.post({ t: 'cmd', id, name: def.name, payload });
+      else if (net === 'host') this.session.runHost(id, def.name, payload);
+      else this.session.submit(id, def.name, payload);
     });
+  }
+
+  /**
+   * Moves this client into another session (hosting a game takes over the single-player
+   * sequencer). The simulation is told its new player id.
+   */
+  useSession(session: SessionPort, opts: { hashes: boolean }): void {
+    this.session = session;
+    session.attach({
+      post: (msg) => this.conn.post(msg),
+      resolve: (id, result) => this.settle(id, result),
+      state: () => this.state,
+    });
+    this.conn.post({ t: 'net', player: session.player, hashes: opts.hashes });
+  }
+
+  private settle(id: number, result: CommandResult<unknown>): void {
+    this.session.onResult(id, result);
+    const fn = this.pending.get(id);
+    this.pending.delete(id);
+    fn?.(result);
   }
 
   /** Fires whenever the simulation state header (date, funds, speed, ...) changes. */
@@ -90,17 +134,18 @@ export class SimClient {
 
   private receive(msg: ToClient): void {
     switch (msg.t) {
-      case 'result': {
-        const fn = this.pending.get(msg.id);
-        this.pending.delete(msg.id);
-        fn?.(msg.result);
+      case 'result':
+        this.settle(msg.id, msg.result);
         break;
-      }
       case 'snapshot':
         this.applySnapshot(msg);
         break;
       case 'diff':
         this.applyDiff(msg);
+        break;
+      case 'netSnapshot':
+      case 'hashAt':
+        this.session.onWorker?.(msg);
         break;
     }
   }
@@ -124,6 +169,7 @@ export class SimClient {
     this.world.applySnapshot(msg);
     this.models.apply(msg.models);
     this.setState(msg.state);
+    this.session.onState(msg.state);
     for (const fn of this.snapshotListeners) fn(msg.reason);
     this.resolveReady();
   }
@@ -132,6 +178,7 @@ export class SimClient {
     this.world.applyDiff(msg);
     if (msg.models.length) this.models.apply(msg.models);
     this.setState(msg.state);
+    this.session.onState(msg.state);
     for (const [name, payload] of msg.events) this.events.emitByName(name, payload);
   }
 }

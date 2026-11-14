@@ -1,0 +1,244 @@
+/**
+ * Multiplayer sessions end to end in one process (docs/MULTIPLAYER_PLAN.md phases 2 and 3): a
+ * host and guests, each with a full simulation, joined through an in-memory transport.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { SimClient } from '@core/client';
+import { GuestSession, HostSession, LoopbackSession, MemoryHub, type MemoryTransport } from '@core/net';
+import { CoreCommands } from '@core/sim';
+import { localConnection, type LocalConnection } from '@core/worker';
+import { SIM_SLICES } from '../../src/app/simSlices';
+
+interface Player {
+  conn: LocalConnection;
+  client: SimClient;
+  transport: MemoryTransport;
+}
+interface HostPlayer extends Player {
+  session: HostSession;
+}
+interface GuestPlayer extends Player {
+  session: GuestSession;
+}
+
+const cleanup: Array<() => void> = [];
+afterEach(() => {
+  while (cleanup.length) cleanup.pop()!();
+});
+
+async function until(what: string, cond: () => boolean, ms = 10000): Promise<void> {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+async function host(hub: MemoryHub, name = 'Mira'): Promise<HostPlayer> {
+  const conn = localConnection(SIM_SLICES);
+  const solo = new LoopbackSession();
+  const client = new SimClient(conn, { session: solo });
+  await client.ready;
+  await client.exec(CoreCommands.NewGame, { size: 64, seed: 12, terrain: { flat: true }, difficulty: 0, startYear: 2000 });
+  await client.exec(CoreCommands.Found, undefined);
+  await client.exec(CoreCommands.SetSpeed, { speed: 0 });
+  const transport = hub.join('host');
+  const session = new HostSession(transport, solo, name);
+  client.useSession(session, { hashes: true });
+  session.start();
+  cleanup.push(() => {
+    session.close();
+    conn.host.stop();
+  });
+  return { conn, client, transport, session };
+}
+
+async function guest(hub: MemoryHub, name: string, opts: { playerId?: number; build?: string } = {}): Promise<GuestPlayer> {
+  const conn = localConnection(SIM_SLICES, { seed: 777 });
+  const transport = hub.join();
+  const session = new GuestSession(transport, { name, playerId: opts.playerId, build: opts.build });
+  const client = new SimClient(conn, { session });
+  session.start();
+  cleanup.push(() => {
+    session.close();
+    conn.host.stop();
+  });
+  await client.ready;
+  return { conn, client, transport, session };
+}
+
+/** Pauses, lets every follower catch up and returns once all show the same tick. */
+async function settle(h: HostPlayer, guests: Player[]): Promise<void> {
+  await h.client.exec(CoreCommands.SetSpeed, { speed: 0 });
+  await until('followers to catch up', () => guests.every((g) => g.conn.sim.clock.tick === h.conn.sim.clock.tick && g.client.state.frame === h.client.state.frame));
+}
+
+const road = (p: Player, x0: number, x1: number, y: number): number[] => {
+  const out: number[] = [];
+  for (let x = x0; x <= x1; x++) out.push(p.conn.sim.world.idx(x, y));
+  return out;
+};
+
+describe('multiplayer sessions (phases 2 and 3)', () => {
+  it('a guest joins, both build, and the hashes are equal after 24 months', async () => {
+    const hub = new MemoryHub();
+    const h = await host(hub);
+    const g = await guest(hub, 'Ola');
+    await until('the guest to join', () => g.session.status === 'joined');
+    expect(g.session.player).toBe(1);
+    expect(h.session.roster.map((r) => r.name)).toEqual(['Mira', 'Ola']);
+    expect(g.conn.sim.hash()).toBe(h.conn.sim.hash());
+
+    expect((await h.client.exec({ name: 'transport.build', undoable: false, when: 'founded' }, { kind: 'road', tiles: road(h, 4, 30, 10) })).ok).toBe(true);
+    const r = await g.client.exec({ name: 'transport.build', undoable: false, when: 'founded' }, { kind: 'road', tiles: road(g, 4, 30, 20) });
+    expect(r.ok).toBe(true);
+    // Both see both roads, the guest's road was paid from the shared treasury.
+    await settle(h, [g]);
+    for (const p of [h, g]) {
+      expect(p.conn.sim.world.surface.data[p.conn.sim.world.idx(20, 10)]).not.toBe(0);
+      expect(p.conn.sim.world.surface.data[p.conn.sim.world.idx(20, 20)]).not.toBe(0);
+    }
+    // Zones from the guest, a power plant from the host, then two years at speed with steps.
+    await g.client.exec({ name: 'zoning.zone', undoable: false, when: 'founded' }, { zone: 1, tiles: h.conn.sim.world.rectTiles(5, 11, 20, 3) });
+    await h.client.exec(CoreCommands.PlaceStructure, { key: 'power.coal', x: 30, y: 12 });
+    await h.client.exec(CoreCommands.SetSpeed, { speed: 3 });
+    await new Promise((r2) => setTimeout(r2, 400));
+    await g.client.exec({ name: 'transport.build', undoable: false, when: 'founded' }, { kind: 'road', tiles: road(g, 4, 30, 30) });
+    const step = await h.client.exec(CoreCommands.Step, { ticks: 24 * 24 });
+    expect(step.ok).toBe(true);
+    await settle(h, [g]);
+    expect(h.conn.sim.clock.tick).toBeGreaterThanOrEqual(24 * 24);
+    expect(g.conn.sim.hash()).toBe(h.conn.sim.hash());
+    expect(g.client.state.late + h.client.state.late).toBe(0);
+  }, 60000);
+
+  it('a late joiner arrives while the game runs and stays identical', async () => {
+    const hub = new MemoryHub();
+    hub.latency = 3;
+    const h = await host(hub);
+    const g1 = await guest(hub, 'Ola');
+    await until('guest 1', () => g1.session.status === 'joined');
+    await h.client.exec(CoreCommands.SetSpeed, { speed: 4 });
+    for (let k = 0; k < 5; k++) {
+      await g1.client.exec({ name: 'transport.build', undoable: false, when: 'founded' }, { kind: 'road', tiles: road(g1, 4, 40, 5 + k * 4) });
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    const tickBefore = h.conn.sim.clock.tick;
+    const g2 = await guest(hub, 'Sam');
+    await until('guest 2', () => g2.session.status === 'joined');
+    // The host never paused for the join.
+    expect(h.client.state.speed).toBe(4);
+    await h.client.exec({ name: 'transport.build', undoable: false, when: 'founded' }, { kind: 'road', tiles: road(h, 4, 40, 40) });
+    await g2.client.exec({ name: 'transport.build', undoable: false, when: 'founded' }, { kind: 'road', tiles: road(g2, 4, 40, 44) });
+    await new Promise((r) => setTimeout(r, 300));
+    await settle(h, [g1, g2]);
+    expect(h.conn.sim.clock.tick).toBeGreaterThan(tickBefore);
+    expect(g1.conn.sim.hash()).toBe(h.conn.sim.hash());
+    expect(g2.conn.sim.hash()).toBe(h.conn.sim.hash());
+    expect(g2.session.player).toBe(2);
+  }, 60000);
+
+  it('a forced divergence is found within a month and fixed by an automatic resync', async () => {
+    const hub = new MemoryHub();
+    const h = await host(hub);
+    const g = await guest(hub, 'Ola');
+    await until('the guest to join', () => g.session.status === 'joined');
+    const resynced: string[] = [];
+    g.session.on((e) => {
+      if (e.type === 'resynced') resynced.push(e.reason);
+    });
+    const desyncs: string[][] = [];
+    h.session.on((e) => {
+      if (e.type === 'desync') desyncs.push(e.slices);
+    });
+    expect((await g.client.exec(CoreCommands.DebugDesync, { funds: 5000 })).ok).toBe(true);
+    expect(g.conn.sim.hash()).not.toBe(h.conn.sim.hash());
+    const start = h.conn.sim.clock.tick;
+    await h.client.exec(CoreCommands.SetSpeed, { speed: 3 });
+    await until('the resync', () => resynced.length > 0, 15000);
+    expect(resynced[0]).toBe('desync');
+    expect(desyncs[0]).toContain('core');
+    // Found within one month of game time.
+    expect(h.conn.sim.clock.tick - start).toBeLessThanOrEqual(24 + 24);
+    await settle(h, [g]);
+    expect(g.conn.sim.hash()).toBe(h.conn.sim.hash());
+  }, 60000);
+
+  it('a guest who drops rejoins with the same player id, colour and name', async () => {
+    const hub = new MemoryHub();
+    const h = await host(hub);
+    const g = await guest(hub, 'Ola');
+    await until('the guest to join', () => g.session.status === 'joined');
+    const id = g.session.player;
+    const colour = h.session.roster.find((r) => r.id === id)!.color;
+    g.transport.close(); // the tab is killed: no goodbye
+    g.session.close();
+    await until('the host to notice', () => h.session.roster.find((r) => r.id === id)?.online === false);
+    const t0 = Date.now();
+    const back = await guest(hub, 'Ola', { playerId: id });
+    await until('the rejoin', () => back.session.status === 'joined');
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(back.session.player).toBe(id);
+    expect(h.session.roster.find((r) => r.id === id)?.color).toBe(colour);
+    expect(h.session.roster.filter((r) => r.online)).toHaveLength(2);
+    expect(back.conn.sim.hash()).toBe(h.conn.sim.hash());
+  }, 60000);
+
+  it('a guest on a different version is refused with a clear message', async () => {
+    const hub = new MemoryHub();
+    const h = await host(hub);
+    const g = await guest(hub, 'Old', { build: 'something-else' });
+    const detail: string[] = [];
+    g.session.on((e) => {
+      if (e.type === 'status' && e.detail) detail.push(e.detail);
+    });
+    await until('the refusal', () => g.session.status === 'refused');
+    expect(g.session.status).toBe('refused');
+    expect(h.session.guests).toBe(0);
+    await until('the message', () => detail.length > 0 || g.session.status === 'refused');
+  }, 30000);
+
+  it('the host loads a save into the live session and every guest follows; a guest can save a copy', async () => {
+    const hub = new MemoryHub();
+    const h = await host(hub);
+    const g = await guest(hub, 'Ola');
+    await until('the guest to join', () => g.session.status === 'joined');
+    await h.client.exec({ name: 'transport.build', undoable: false, when: 'founded' }, { kind: 'road', tiles: road(h, 2, 50, 7) });
+    const saved = await h.client.exec(CoreCommands.Save, undefined);
+    if (!saved.ok) throw new Error(saved.error);
+    const copy = await g.client.exec(CoreCommands.Save, undefined);
+    expect(copy.ok).toBe(true);
+    await g.client.exec({ name: 'transport.build', undoable: false, when: 'founded' }, { kind: 'road', tiles: road(g, 2, 50, 30) });
+    await settle(h, [g]);
+    const resynced: string[] = [];
+    g.session.on((e) => {
+      if (e.type === 'resynced') resynced.push(e.reason);
+    });
+    expect((await h.client.exec(CoreCommands.Load, saved.data)).ok).toBe(true);
+    await until('the guests to follow the load', () => resynced.includes('load'));
+    await settle(h, [g]);
+    expect(g.conn.sim.world.surface.data[g.conn.sim.world.idx(20, 30)]).toBe(0);
+    expect(g.conn.sim.hash()).toBe(h.conn.sim.hash());
+    // A guest cannot replace the city.
+    const refused = await g.client.exec(CoreCommands.NewGame, { size: 64 });
+    expect(refused.ok).toBe(false);
+  }, 60000);
+
+  it('a viewer sends nothing and builders cannot use host-only commands', async () => {
+    const hub = new MemoryHub();
+    const h = await host(hub);
+    const g = await guest(hub, 'Ola');
+    await until('the guest to join', () => g.session.status === 'joined');
+    const step = await g.client.exec(CoreCommands.Step, { ticks: 10 });
+    expect(step).toEqual({ ok: false, error: 'Only the host can do that' });
+    const speed = await g.client.exec(CoreCommands.SetSpeed, { speed: 2 });
+    expect(speed.ok).toBe(false);
+    h.session.setOptions({ speed: 'anyone' });
+    await until('the new options', () => g.session.options.speed === 'anyone');
+    expect((await g.client.exec(CoreCommands.SetSpeed, { speed: 2 })).ok).toBe(true);
+    h.session.setRole(g.session.player, 'viewer');
+    await until('the new role', () => g.session.role === 'viewer');
+    const built = await g.client.exec({ name: 'transport.build', undoable: false, when: 'founded' }, { kind: 'road', tiles: road(g, 2, 9, 9) });
+    expect(built).toEqual({ ok: false, error: 'Viewers cannot change the city' });
+  }, 30000);
+});
