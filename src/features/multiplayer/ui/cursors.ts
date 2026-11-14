@@ -1,10 +1,13 @@
 /**
- * Other players' cursors (docs/MULTIPLAYER_PLAN.md step 5.5): a coloured ring on the tile each
+ * Other players' cursors (docs/MULTIPLAYER_SERVER_PLAN.md step 2.7): a coloured ring on the tile each
  * player points at, with their name and the tool they hold. Plain DOM over the canvas, moved
  * every frame; nothing here touches the simulation.
  */
 import type { ClientCore } from '@core/client';
-import type { RosterEntry } from '@core/net';
+import type { CityPlayer } from '@core/net/wire';
+
+/** What a cursor needs of a player. */
+type CursorPlayer = Pick<CityPlayer, 'id' | 'name' | 'color' | 'online'>;
 import { h } from '@core/ui';
 
 interface Mark {
@@ -22,15 +25,15 @@ const STALE_MS = 15000;
 export class CursorLayer {
   private readonly host = h('div', { class: 'mp-cursors' });
   private readonly marks = new Map<number, Mark>();
-  private roster: RosterEntry[] = [];
+  private roster: CursorPlayer[] = [];
 
   constructor(private readonly client: ClientCore) {
     client.ui.main.append(this.host);
     client.render.onFrame(() => this.place());
   }
 
-  setRoster(roster: RosterEntry[]): void {
-    this.roster = roster;
+  setRoster(roster: readonly CursorPlayer[]): void {
+    this.roster = [...roster];
     for (const [id, m] of this.marks) {
       const r = roster.find((e) => e.id === id);
       if (!r || !r.online) {
@@ -58,7 +61,7 @@ export class CursorLayer {
     this.style(m, r);
   }
 
-  private style(m: Mark, r: RosterEntry): void {
+  private style(m: Mark, r: CursorPlayer): void {
     m.ring.style.borderColor = r.color;
     m.label.style.background = r.color;
     const tool = m.tool ? this.client.ui.toolbar.labelOf(m.tool) ?? m.tool.split('.').pop() : null;

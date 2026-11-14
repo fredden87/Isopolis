@@ -34,7 +34,7 @@ import {
 /** Registers the simulation part of the land-value slice. */
 export function registerSim(sim: SimCore): void {
   const world = sim.world;
-  const layer = world.addLayer<Uint8Array>({ id: LAND_VALUE_LAYER, type: 'u8', sync: true });
+  const layer = world.addLayer<Uint8Array>({ id: LAND_VALUE_LAYER, type: 'u8', sync: 'demand' });
   let average = 0;
   let raw = new Float32Array(0);
   let stamps = new Float32Array(0);

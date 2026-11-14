@@ -12,8 +12,10 @@
  *   ?gallery          every model on a flat test map (the review scene of the asset work)
  *   &shading=standard PBR shading experiment (docs/GRAPHICS_PLAN.md step 3.4c); default is lambert
  *   ?demo             load the demo city at start-up
- *   ?join=ROOM#PASSWORD  join a friend's game (an invite link; `&transport=local` for tabs of one
- *                     browser, `&name=` for the player name)
+ *   ?city=ID          play in a city on the city server (an invite link; `main` is the shared
+ *                     city; docs/MULTIPLAYER_SERVER_PLAN.md). `&name=` for the player name,
+ *                     `&mptransport=ws` to skip WebRTC, `&mplatency=`, `&mpjitter=`, `&mploss=`
+ *                     to simulate a bad network
  */
 import { ClientCore } from '@core/client';
 import { LoopbackSession, type SessionPort } from '@core/net';
@@ -22,7 +24,7 @@ import { CoreCommands } from '@core/sim';
 import { localConnection, workerConnection, type SimConnection } from '@core/worker';
 import { loadDemoCity } from '@features/demo-city/client';
 import { registerClient as registerMultiplayer, type MultiplayerControl } from '@features/multiplayer/client';
-import { inviteFromLocation, joinRoom, storedName, storeName } from '@features/multiplayer/connect';
+import { cityFromLocation, citySession, storedName, storeName } from '@features/multiplayer/connect';
 import { CLIENT_SLICES } from './clientSlices';
 import { openGallery, type Gallery } from './gallery';
 import { SIM_SLICES } from './simSlices';
@@ -42,11 +44,26 @@ async function main(): Promise<void> {
   window.addEventListener('error', (ev) => errors.push(String(ev.message)));
   window.addEventListener('unhandledrejection', (ev) => errors.push(String(ev.reason)));
 
-  let conn: SimConnection;
-  if (params.has('local') || typeof Worker === 'undefined') {
-    conn = localConnection(SIM_SLICES, { autoStart: true, seed: (Date.now() & 0x7fffffff) | 1 });
-  } else {
-    conn = workerConnection(new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' }));
+  // A city server link: the city runs on the server, this page only draws it (no local simulation).
+  const city = cityFromLocation();
+  let session: SessionPort = new LoopbackSession();
+  let joinError: string | null = null;
+  let conn: SimConnection | null = null;
+  if (city) {
+    const name = params.get('name') ?? storedName();
+    storeName(name);
+    const s = citySession(city, name);
+    try {
+      await s.connect();
+      session = s;
+      conn = s.connection;
+    } catch (err) {
+      joinError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  if (!conn) {
+    if (params.has('local') || typeof Worker === 'undefined') conn = localConnection(SIM_SLICES, { autoStart: true, seed: (Date.now() & 0x7fffffff) | 1 });
+    else conn = workerConnection(new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' }));
   }
 
   // City materials are created while the client is built, so the shading model is chosen first.
@@ -54,21 +71,8 @@ async function main(): Promise<void> {
   const autostart = params.has('autostart');
   const demo = params.has('demo');
   const gallery = params.has('gallery');
-  // Single player is a session of one: a loopback sequencer paces the simulation. An invite link
-  // joins a friend's game instead: this simulation then follows the host's (docs/MULTIPLAYER_PLAN.md).
-  const invite = inviteFromLocation();
-  let session: SessionPort = new LoopbackSession();
-  let joinError: string | null = null;
-  if (invite) {
-    const name = params.get('name') ?? storedName();
-    storeName(name);
-    try {
-      session = await joinRoom(invite, name);
-    } catch (err) {
-      joinError = err instanceof Error ? err.message : String(err);
-    }
-  }
-  const client = new ClientCore(conn, root, { skipIntro: autostart || demo || gallery || invite !== null, session });
+  // Single player is a session of one: a loopback sequencer paces the local simulation.
+  const client = new ClientCore(conn, root, { skipIntro: autostart || demo || gallery || city !== null, session });
   session.start();
   const quality = params.get('quality');
   if (quality === 'low' || quality === 'medium' || quality === 'high') client.settings.set('quality', quality);
@@ -84,7 +88,7 @@ async function main(): Promise<void> {
   }
   for (const register of CLIENT_SLICES) register(client);
   const multiplayer = registerMultiplayer(client);
-  if (joinError) void client.ui.dialogs.alert('Could not join', `The connection to your friend's game could not be opened (${joinError}). You can play on your own instead.`);
+  if (joinError) void client.ui.dialogs.alert('Could not join', `The city on the city server could not be opened (${joinError}). You can play on your own instead.`);
   client.render.attach(client.ui.canvas);
   // The start-up pack is awaited before the first city is shown; the other packs follow in the
   // background and rebuild the models that were drawn procedurally until then.

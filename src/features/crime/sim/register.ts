@@ -12,7 +12,7 @@ import { DENSITY_RADIUS, PRESENCE_RADIUS, boxSum, crimeAt, stampFalloff, summedA
 /** Registers the simulation part of the crime slice. */
 export function registerSim(sim: SimCore): void {
   const world = sim.world;
-  const layer = world.addLayer<Uint8Array>({ id: CRIME_LAYER, type: 'u8', sync: true });
+  const layer = world.addLayer<Uint8Array>({ id: CRIME_LAYER, type: 'u8', sync: 'demand' });
   let average = 0;
   let people = new Float32Array(0);
   let stamps = new Float32Array(0);

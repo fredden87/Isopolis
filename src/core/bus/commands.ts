@@ -14,6 +14,19 @@
  */
 export type CommandNet = 'replicated' | 'local' | 'host';
 
+/** What a payload validator may know about the city (the map size, for tile indices). */
+export interface ValidateContext {
+  /** Map size in tiles per side (tiles are 0 .. size * size - 1). */
+  readonly size: number;
+}
+
+/**
+ * Checks a payload a client sent to the city server (docs/MULTIPLAYER_SERVER_PLAN.md step 2.4):
+ * its shape, ranges and tile indices. Returns the reason it is refused, or null. A validator never
+ * throws and never loosens what the command's handler accepts; single player does not use it.
+ */
+export type PayloadValidator = (payload: unknown, ctx: ValidateContext) => string | null;
+
 export interface CommandDef<P, R> {
   readonly name: string;
   /** The last successful undoable player command can be reverted within the same month. */
@@ -29,14 +42,31 @@ export interface CommandDef<P, R> {
 export type CommandResult<R = unknown> = { ok: true; data: R; cost: number } | { ok: false; error: string };
 
 const NET_MODES = new Map<string, CommandNet>();
+const VALIDATORS = new Map<string, PayloadValidator>();
 
 export function defineCommand<P = void, R = void>(
   name: string,
-  opts: { undoable?: boolean; when?: 'founded' | 'any'; net?: CommandNet } = {},
+  opts: { undoable?: boolean; when?: 'founded' | 'any'; net?: CommandNet; validate?: PayloadValidator } = {},
 ): CommandDef<P, R> {
   const net = opts.net ?? 'replicated';
   NET_MODES.set(name, net);
+  if (opts.validate) VALIDATORS.set(name, opts.validate);
   return { name, undoable: opts.undoable ?? false, when: opts.when ?? 'founded', net };
+}
+
+/** True when a command of this name has been defined (its contracts module was imported). */
+export function isCommand(name: string): boolean {
+  return NET_MODES.has(name);
+}
+
+/** Names of every defined command (the server's validator coverage test lists them). */
+export function commandNames(): string[] {
+  return [...NET_MODES.keys()].sort();
+}
+
+/** The payload validator declared next to a command's definition, or null when it has none. */
+export function commandValidator(name: string): PayloadValidator | null {
+  return VALIDATORS.get(name) ?? null;
 }
 
 /**

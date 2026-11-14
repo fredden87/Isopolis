@@ -1,10 +1,11 @@
-import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, join, relative, sep } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { basename, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { buildId } from './scripts/buildId.mjs';
+import { isopolisMultiplayerPlugin } from './server/vite';
 
 const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
@@ -35,28 +36,11 @@ function compressedModels(): Plugin {
   };
 }
 
-/**
- * Build id for the multiplayer version check (docs/MULTIPLAYER_PLAN.md step 2.6): a hash of every
- * source file, so two players can only play together on the same game code, whatever machine
- * built it.
- */
-function buildId(): string {
-  const h = createHash('sha256');
-  const walk = (dir: string): void => {
-    for (const name of readdirSync(dir).sort()) {
-      const p = join(dir, name);
-      if (statSync(p).isDirectory()) walk(p);
-      else if (/\.(ts|json|glsl)$/.test(name) && !/\.test\.ts$/.test(name)) h.update(relative(r('.'), p).split(sep).join('/')).update(readFileSync(p));
-    }
-  };
-  walk(r('./src'));
-  return h.digest('hex').slice(0, 12);
-}
-
 export default defineConfig({
   base: './',
-  define: { __ISOPOLIS_BUILD__: JSON.stringify(buildId()) },
-  plugins: [compressedModels()],
+  // The multiplayer version check (docs/MULTIPLAYER_SERVER_PLAN.md): a hash of every source file.
+  define: { __ISOPOLIS_BUILD__: JSON.stringify(buildId(r('.'))) },
+  plugins: [compressedModels(), isopolisMultiplayerPlugin()],
   resolve: { alias: { '@core': r('./src/core'), '@features': r('./src/features') } },
   worker: { format: 'es' },
   // Assets are fetched as files, never inlined into the script bundle.
@@ -73,6 +57,10 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'tests/integration/**/*.test.ts'],
     environment: 'node',
     testTimeout: 30000,
-    pool: 'threads',
+    // Child processes, not worker threads: node-datachannel (the WebRTC tests) aborts natively
+    // inside a worker thread.
+    pool: 'forks',
+    // The city server's tests run the bundled simulation worker (dist-server/simWorker.mjs).
+    globalSetup: ['./tests/setup/buildServer.ts'],
   },
 });

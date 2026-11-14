@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'node_modules/**', 'server/dist/**', 'server/node_modules/**', 'server/data/**', 'docs/**', 'test-results/**', 'playwright-report/**', 'tmp/**', 'scripts/asset-scenes.js', 'scripts/asset-measure.js', 'scripts/readme-shots.js'] },
+  { ignores: ['.claude/**', 'dist/**', 'node_modules/**', 'dist-server/**', 'server/data/**', 'docs/**', 'test-results/**', 'playwright-report/**', 'tmp/**', 'scripts/asset-scenes.js', 'scripts/asset-measure.js', 'scripts/readme-shots.js'] },
   // (scripts/asset-scenes.js, asset-measure.js and readme-shots.js are page fragments run by scripts/shot.mjs --eval-file, not modules.)
   js.configs.recommended,
   ...tseslint.configs.recommended,

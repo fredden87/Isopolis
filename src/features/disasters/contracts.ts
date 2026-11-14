@@ -1,5 +1,6 @@
 /** disasters slice contract. SPEC.md section 23. */
 import { defineCommand, defineEvent, defineModel, defineQuery } from '@core/bus';
+import { bool, object, oneOf, optional, tile } from '@core/bus/validate';
 
 export type DisasterKind =
   | 'fire'
@@ -48,11 +49,17 @@ export const DisastersQ = defineQuery<DisastersQueries>('disasters');
 
 export const DisastersCommands = {
   /** Starts a disaster now (Disasters menu). `tile` picks the location where that makes sense. */
-  Trigger: defineCommand<{ kind: DisasterKind; tile?: number }, { tile: number }>('disasters.trigger'),
+  Trigger: defineCommand<{ kind: DisasterKind; tile?: number }, { tile: number }>('disasters.trigger', {
+    validate: object({ kind: oneOf(...DISASTER_KINDS), tile: optional(tile) }),
+  }),
   /** Enables or disables random occurrences of one kind, or of all kinds with `all`. */
-  SetEnabled: defineCommand<{ kind: DisasterKind | 'all'; on: boolean }, void>('disasters.setEnabled'),
+  SetEnabled: defineCommand<{ kind: DisasterKind | 'all'; on: boolean }, void>('disasters.setEnabled', {
+    validate: object({ kind: oneOf(...DISASTER_KINDS, 'all'), on: bool }),
+  }),
   /** Sends an emergency unit to a tile. One unit per working station; re-dispatching moves the oldest unit. */
-  Dispatch: defineCommand<{ unit: 'fire' | 'police'; tile: number }, { units: number }>('disasters.dispatch'),
+  Dispatch: defineCommand<{ unit: 'fire' | 'police'; tile: number }, { units: number }>('disasters.dispatch', {
+    validate: object({ unit: oneOf('fire', 'police'), tile }),
+  }),
 };
 
 export const DisastersEvents = {

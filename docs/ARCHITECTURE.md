@@ -11,8 +11,10 @@ src/core/        shared kernel (no feature logic)
   tick/          Rng, hash01, Clock, TICKS_PER_MONTH, Phase, Scheduler
   bus/           defineEvent / defineCommand / defineQuery / defineModel, ok(), fail()
   sim/           SimCore, StructureStore, Treasury, CoreEvents / CoreCommands / CoreModels, createTestSim
-  worker/        protocol, SimHost (a follower of sequenced frames), bootWorker, connections
-  net/           multiplayer: Sequencer, sessions (loopback, host, guest, relay), transports, rules
+  worker/        protocol, SimHost (follows sequenced frames), bootWorker, connections
+  net/           sessions (loopback, city server), Sequencer (pacing), wire format, transports (WebSocket,
+                 WebRTC + reliable datagrams), rules
+server/          the city server (Node, inside vite preview / dev): plugin, cities, connections, worker
   persistence/   SaveData, serializers, migrations, JSON codec, IndexedDB slots
   render/        RenderCore, IsoCamera, ChunkManager, InstancePools, StructureViews, overlays, particles, GeoBuilder,
                  AssetStore + the model reader (assets.ts), level-of-detail policy (lod.ts), asset budgets
@@ -307,66 +309,77 @@ smooths the normals of bevel strips on near hero models when their geometry is b
 
 ## Net layer (multiplayer)
 
-Co-op multiplayer is deterministic lockstep (`docs/MULTIPLAYER_PLAN.md`): every player's browser
-runs the whole simulation, and only commands travel. Single player is a session of one, so it runs
-the same code.
+Co-op multiplayer runs on an **authoritative city server** (`docs/MULTIPLAYER_SERVER_PLAN.md`): the
+server runs the only simulation of a city, browsers send commands and draw the state the server
+streams to them. Single player is unchanged: a local worker paced by a loopback sequencer.
 
 ```
- UI ─ client.run(cmd) ─▶ SimClient.exec ──┬─ local ──────────────────────────▶ own worker (at once)
-                                          ├─ replicated ─▶ session ─▶ Sequencer ─ frame ─▶ every worker
-                                          └─ host ───────▶ session (hold) ─▶ own worker ─▶ resync guests
+ Browser                                              vite preview / vite dev (one HTTP port)
+ UI ─ client.run(cmd) ─▶ SimClient.exec              server/plugin.ts: /mp/health, /mp/cities, WS /mp,
+        │  local / replicated / host                 /.wrtc/v2 (geckos.io signalling), UDP data
+        ▼                                                    │
+ ServerSession ── CMD {seq,name,payload} ──▶ connection.ts ─▶ City ─ rules + validator ─▶ worker_thread
+ RemoteConnection ◀── SNAPSHOT / DIFF / RESULT ── (mirror, ≤10 diffs/s, encoded once)   SimHost + SimCore
+  (a SimConnection: ClientCore cannot tell it from the local worker)                    + Sequencer (pacing)
 ```
 
-- **Command modes.** `defineCommand(name, { net })`: `replicated` (default) changes the city and goes
-  through the sequencer; `local` only reads (`core.inspect`, `core.hash`, `core.save`,
-  `graphs.history`) and runs in this player's simulation only, so it must not change hashed state;
-  `host` replaces the city (`core.newGame`, `core.load`, `demo.load`) and only the host may send it.
-  `SimClient` routes by the mode declared for the name (`commandNet(name)`), never by the def object a
-  caller passes. A new slice command that only reads state should be `local`; everything else stays
-  `replicated`. Who may send what is decided in `core/net/rules.ts` (roles host / builder / viewer and
-  the room options).
-- **Sequencer** (`core/net/sequencer.ts`). The only place that decides when a command runs and how far
-  the simulations may run. It stamps each intent with a tick at or above its frame limit `upTo` and
-  sends frames `{ seq, upTo, cmds: [{ tick, player, seq, name, payload }] }`. It owns pacing (the speed
-  table in `core/tick/clock.ts`; at Warp it keeps about 0.1 s of work ahead of the host's own
-  simulation). It learns the speed from that simulation's reports, which include pauses decided
-  inside a tick (budget recall, disasters).
-- **Followers** (`core/worker/host.ts`). Every `SimHost`, the host's included, follows frames: it runs a
-  command when the clock shows its tick (before the next tick), never runs past `upTo`, and while
-  paused (speed 0 or no city founded) applies queued commands at once. All followers pause on the
-  same tick, so this is identical everywhere; it is also why building while paused is instant.
-  `core.step` is replicated: every simulation steps at the same tick, and the sequencer moves `upTo`
-  past the step. Results of a player's own commands come back from their own simulation, keyed by
-  the command's number.
-- **Sessions** (`core/net/session.ts`, `multiplayer.ts`). `LoopbackSession` (single player) delivers
-  frames to the local worker. `HostSession` takes over that sequencer when the player hosts, keeps the
-  roster and room options, sends frames to guests, welcomes joiners with a snapshot taken between
-  frames plus the frames after it, and compares hashes. `GuestSession` sends intents and follows the
-  host's frames; it never generates a map. Transports (`core/net/transport.ts`) only carry messages:
-  Trystero (peer-to-peer WebRTC, the default), a WebSocket relay (`server/`, self-hosted), a
-  BroadcastChannel (tabs of one browser, the end-to-end tests) and an in-memory hub (unit tests).
-- **Snapshots and hashes.** A follower snapshot is the save plus what is not in saves but shapes the
-  future (`SimCore.saveVolatile()`: undo records, notice cooldowns; the speed, the queue, `upTo`).
-  With multiplayer on, every follower reports per-slice hashes (`SimCore.hashBySlice()`) at each
-  month start; the host resyncs a guest whose hashes differ and logs which slices differed.
-- **Relay** (`server/`, `core/net/relay.ts`, `core/net/wsTransport.ts`; `docs/SELF_HOSTING.md`). A
-  self-hosted Node.js server that runs a `Sequencer` per room but no simulation, and speaks the host's
-  messages, so a player in a relay room is a `GuestSession` (`RelaySession`) whose host is the peer
-  `relay`. What the host's own simulation did for `HostSession`, the room asks of its **clock**, the
-  first online player: its local `Sequencer` paces as a pacer only (its frames become `tick` requests,
-  `Sequencer.extendTo` on the server, `observe` on the pacer), it answers snapshot requests, and its
-  month digests are the reference for hash checks. The room keeps the latest snapshot and every frame
-  since on disk, so a player can join with nobody online. New game and load: the host player `hold`s
-  the room, runs the command in its own simulation and uploads the city (`replace`). The server
-  imports `core/net/sequencer.ts`, `rules.ts` and `protocol.ts` by relative path, so those (and what
-  they import) must stay free of the DOM.
-- **Rules for slices.** Simulation code must stay deterministic (lint rule 5 in
-  `scripts/check-architecture.mjs`, which also covers every file simulation code imports): no
-  `Math.sin/cos/exp/pow/hypot/atan2`, `**`, `Math.random`, `Date`, `Intl` or `toLocaleString`; use
-  `core/sim/detMath.ts` (`sinA`, `angleOf`, `expDet`, `dist2`, `formatInt`). State that affects later
-  ticks belongs in layers, structures or a serializer, never in a module variable. To name the player
-  behind a command in a notice, use `sim.actorName()` (null in single player); `sim.notify` already
-  adds `by` to notices raised inside a player's command.
+- **Command modes.** `defineCommand(name, { net, validate })`: `replicated` (default) changes the city;
+  `local` only reads (`core.inspect`, `core.hash`, `core.save`, `graphs.history`); `host` replaces
+  the city (`core.newGame`, `core.load`, `demo.load`). `SimClient` routes by the mode declared for the
+  name (`commandNet(name)`). In single player replicated commands go through `LoopbackSession`'s
+  sequencer, local ones straight to the worker. On the city server every command, local ones too,
+  goes to the server, which runs it for that player (the actor).
+- **Validators.** Every replicated and host command has a payload validator next to its
+  `defineCommand` (`validate:`, helpers in `core/bus/validate.ts`): shape, ranges, tiles inside the
+  map, at most 4,096 tiles. The server refuses a command without one;
+  `tests/integration/server-validators.test.ts` fails when a command has none and fuzzes them all
+  through a real server. Validators never loosen what a handler accepts and single player does not
+  run them. A new command needs a validator.
+- **Rules** (`core/net/rules.ts` `cityRefusal`). Roles are owner (whoever created the city; a token
+  in their browser), builder and viewer. Host commands are the owner's; `core.step` and
+  `disasters.setEnabled` too; finance, disasters by hand and the speed follow the city's options.
+  `core.setPlayer` (player names for notices) is sent by the server only.
+- **Wire format** (`core/net/wire.ts`, `PROTOCOL_VERSION` 2). Binary frames, a message number first
+  (numbers are never reused). Client: HELLO (protocol, build), JOIN (city, name, owner token),
+  RESUME (city, place token), CMD, PING, LEAVE, CHAT, CURSOR, ROOM (owner: roles, options), VIEW (the
+  overlay layers the page shows). Server: WELCOME, REFUSE, SNAPSHOT, DIFF, RESULT, ROSTER, CHAT,
+  CURSOR, PONG, ERROR, NOTICE. Layer patches are raw typed arrays (whole layers run-length coded when
+  that is smaller); state, structures, models and events are JSON; results use the save codec.
+  `decodeClient` checks every size, number, string and JSON on the server; a frame it cannot read
+  closes that connection. `BUILD_ID` (`core/net/build.ts`, a hash of `src/`) must match the server's.
+- **RemoteConnection and ServerSession** (`core/net/serverSession.ts`). `ServerSession` is the page's
+  `SessionPort`: it opens a link, says HELLO, then RESUMEs its place (token in `sessionStorage`, and
+  in `localStorage` for a reopened tab) or JOINs; it sends commands with the page's own numbers and
+  resolves them from RESULTs; a lost link is retried with backoff for 55 s. `RemoteConnection` is the
+  matching `SimConnection`: SNAPSHOT, DIFF and RESULT become the worker messages `SimClient` already
+  handles, so `ClientCore`, the renderer and every slice work unchanged. `SimClient.useConnection()`
+  swaps a running single-player game onto the server (Multiplayer ▸ Play with friends…).
+- **Transports** (`core/net/link.ts` `ServerLink`, `serverTransport.ts`, `geckosTransport.ts`,
+  `datagram.ts`). WebRTC data channels through geckos.io are tried first (at most about 5.5 s); then
+  the WebSocket on `/mp` (`?mptransport=ws` forces it). Over WebRTC `datagram.ts` makes the stream
+  reliable and ordered (sequence numbers, ACK with a 32-frame mask, RFC 6298 retransmission, chunks
+  for large frames, bounded buffers); cursors and pings go unreliable. On the server
+  `server/geckos.ts` turns each data channel into a `ServerPeer` (`server/peer.ts`), as `plugin.ts`
+  does for each WebSocket, so the rest of the server does not know the transport.
+- **The city** (`server/city.ts`, `cities.ts`). One `City` per city id (`main` plus uploaded ones,
+  128-bit ids): its worker (`server/simWorker.ts`, bundled by `server/build.mjs` into
+  `dist-server/`), the players and their places (held 60 s after a lost connection), the queue, votes
+  and options, autosave and crash restart, and a mirror of what clients see (`server/diffMerge.ts`).
+  The worker's diffs are merged into the mirror and sent at most 10 times a second, encoded once per
+  set of shown overlays; a joining client gets a snapshot of the mirror. Bulk layers recomputed whole
+  every month say how they travel in `LayerSpec.sync`: `'slow'` (to everyone at most once a second)
+  or `'demand'` (only to pages showing that overlay, at most twice a second). A result goes to its
+  sender only, after the diff that shows it. A client too far behind (4 MB queued) gets a fresh
+  snapshot once it has drained.
+- **Server rules for code.** `server/` imports only `core/`, slices' `contracts.ts` and `sim/` code
+  (rule 6 of `scripts/check-architecture.mjs`; `server/build.mjs` also fails on Three.js or client
+  imports). Nothing a client sends may throw out of a handler: every failure on a connection ends in
+  closing that connection.
+- **Rules for slices.** Simulation code stays deterministic (lint rule 5 in
+  `scripts/check-architecture.mjs`; saves, the golden replay and the cross-browser test rely on it):
+  no `Math.sin/cos/exp/pow/hypot/atan2`, `**`, `Math.random`, `Date`, `Intl` or `toLocaleString`; use
+  `core/sim/detMath.ts`. To name the player behind a command in a notice, use `sim.actorName()` (null
+  in single player); `sim.notify` already adds `by` to notices raised inside a player's command.
 
 ## Trying your slice in the browser
 

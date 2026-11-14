@@ -82,6 +82,8 @@ export interface SnapshotMsg {
   layers: LayerPatch[];
   structures: Structure[];
   models: Array<[string, unknown]>;
+  /** Bulk layers and how they travel from the city server (LayerSpec.sync); the browser ignores it. */
+  classes?: Record<string, 'slow' | 'demand'>;
 }
 
 export interface DiffMsg {
@@ -97,56 +99,20 @@ export interface ResultMsg {
   t: 'result';
   id: number;
   result: CommandResult<unknown>;
+  /** The player whose command this was (the city server's host reports every player's results). */
+  player?: number;
 }
 
-/**
- * A network snapshot of this simulation (join, resync): the save, plus what a follower needs to
- * continue exactly from this point. Taken between frames.
- */
-export interface FollowerSnapshot {
-  tick: number;
-  save: unknown;
-  extra: {
-    speed: number;
-    upTo: number;
-    frame: number;
-    queue: FrameCmd[];
-    volatile: unknown;
-    /** Results of the latest commands, so a player resynced from this snapshot learns how theirs went. */
-    recent: Array<{ player: number; seq: number; result: CommandResult<unknown> }>;
-    speedCmds: number;
-  };
-}
-
-export interface NetSnapshotMsg {
-  t: 'netSnapshot';
-  id: number;
-  snapshot: FollowerSnapshot;
-}
-
-/** Per-slice state hashes at a month start (multiplayer hash checks, step 3.1). */
-export interface HashAtMsg {
-  t: 'hashAt';
-  tick: number;
-  slices: Record<string, string>;
-}
-
-export type ToClient = SnapshotMsg | DiffMsg | ResultMsg | NetSnapshotMsg | HashAtMsg;
+export type ToClient = SnapshotMsg | DiffMsg | ResultMsg;
 
 export type ToSim =
+  /** `player`: this client's id; results of its frame commands are reported (0 in single player). */
+  | { t: 'hello'; player?: number }
   /**
-   * `player` is this client's id in the session: results of its frame commands are reported.
-   * `hashes`: report per-slice hashes at every month start (multiplayer only; it costs time).
+   * A local or host command: runs at once, outside the frame stream. `player`: the actor (the city
+   * server names the player; a browser's own simulation uses its session's player).
    */
-  | { t: 'hello'; player?: number; hashes?: boolean }
-  /** Session settings that change while playing (becoming a host or a guest). */
-  | { t: 'net'; player: number; hashes: boolean }
-  /** Asks for a FollowerSnapshot (posted as `netSnapshot` with the same id). */
-  | { t: 'snapshotReq'; id: number }
-  /** Replaces the simulation with a snapshot from the session (join, resync). */
-  | { t: 'loadSnapshot'; snapshot: FollowerSnapshot; reason: 'join' | 'resync' }
-  /** A local or host command: runs at once, outside the frame stream. */
-  | { t: 'cmd'; id: number; name: string; payload: unknown }
+  | { t: 'cmd'; id: number; name: string; payload: unknown; player?: number }
   | FrameMsg;
 
 /** Transport between client and simulation. */

@@ -1,5 +1,6 @@
 /** Events, commands and read models exposed by core/ itself. */
-import { defineCommand } from '../bus/commands';
+import { defineCommand, type PayloadValidator } from '../bus/commands';
+import { coord, int, isPlainObject, none, object, oneOf, optional, str, tile } from '../bus/validate';
 import { defineEvent } from '../bus/events';
 import { defineModel } from '../bus/queries';
 import type { RemoveReason, Structure } from '../grid/structures';
@@ -72,36 +73,66 @@ export const CoreEvents = {
   Notice: defineEvent<Notice>('core.notice', { client: true }),
 };
 
+/** Terrain generator parameters: a few numbers and switches (the terrain slice reads them). */
+const terrainOptions: PayloadValidator = (v) => {
+  if (!isPlainObject(v)) return 'must be an object';
+  const keys = Object.keys(v);
+  if (keys.length > 16) return 'has too many fields';
+  for (const k of keys) {
+    if (k.length > 32) return 'has a field name that is too long';
+    const x = v[k];
+    if (typeof x === 'boolean') continue;
+    if (typeof x !== 'number' || !Number.isFinite(x) || Math.abs(x) > 1e6) return `${k.slice(0, 32)} must be a number or a switch`;
+  }
+  return null;
+};
+
 export const CoreCommands = {
-  NewGame: defineCommand<Partial<NewGameOptions>, void>('core.newGame', { when: 'any', net: 'host' }),
+  NewGame: defineCommand<Partial<NewGameOptions>, void>('core.newGame', {
+    when: 'any',
+    net: 'host',
+    validate: object({
+      size: optional(oneOf(64, 128, 256)),
+      seed: optional(int(-0x80000000, 0xffffffff)),
+      name: optional(str(64)),
+      startYear: optional(int(1800, 2200)),
+      difficulty: optional(int(0, DIFFICULTIES.length - 1)),
+      terrain: optional(terrainOptions),
+    }),
+  }),
   /** Ends terrain-edit mode: the clock starts and building is allowed. */
-  Found: defineCommand<void, void>('core.found', { when: 'any' }),
-  SetSpeed: defineCommand<{ speed: number }, void>('core.setSpeed', { when: 'any' }),
-  Rename: defineCommand<{ name: string }, void>('core.rename', { when: 'any' }),
+  Found: defineCommand<void, void>('core.found', { when: 'any', validate: none }),
+  SetSpeed: defineCommand<{ speed: number }, void>('core.setSpeed', { when: 'any', validate: object({ speed: int(0, 4) }) }),
+  Rename: defineCommand<{ name: string }, void>('core.rename', { when: 'any', validate: object({ name: str(64) }) }),
   /** Generic "build this structure here"; charges the def's cost. */
   PlaceStructure: defineCommand<{ key: string; x: number; y: number }, { id: number }>('core.placeStructure', {
     undoable: true,
+    validate: object({ key: str(64), x: coord, y: coord }),
   }),
-  /** Multiplayer: the name of a player, for notices that name them (sent by the host's session). */
-  SetPlayer: defineCommand<{ id: number; name: string }, void>('core.setPlayer', { when: 'any' }),
+  /**
+   * Multiplayer: the name of a player, for notices that name them. Only the city server sends it
+   * (a client's is refused by `cityRefusal`).
+   */
+  SetPlayer: defineCommand<{ id: number; name: string }, void>('core.setPlayer', { when: 'any', validate: object({ id: int(0, 255), name: str(64) }) }),
   /** Reverts the last undoable player command if it happened in the current month. */
-  Undo: defineCommand<void, { refund: number }>('core.undo'),
-  Save: defineCommand<void, SaveData>('core.save', { when: 'any', net: 'local' }),
-  Load: defineCommand<SaveData, void>('core.load', { when: 'any', net: 'host' }),
-  Inspect: defineCommand<{ i: number }, InspectResult>('core.inspect', { when: 'any', net: 'local' }),
+  Undo: defineCommand<void, { refund: number }>('core.undo', { validate: none }),
+  Save: defineCommand<void, SaveData>('core.save', { when: 'any', net: 'local', validate: none }),
+  /** The save itself is checked by SimCore.load, which leaves the city as it was when it fails. */
+  Load: defineCommand<SaveData, void>('core.load', { when: 'any', net: 'host', validate: (v) => (isPlainObject(v) ? null : 'a save must be an object') }),
+  Inspect: defineCommand<{ i: number }, InspectResult>('core.inspect', { when: 'any', net: 'local', validate: object({ i: tile }) }),
   /** Returns the deterministic state hash (tests, e2e save/load comparison). */
-  Hash: defineCommand<void, string>('core.hash', { when: 'any', net: 'local' }),
+  Hash: defineCommand<void, string>('core.hash', { when: 'any', net: 'local', validate: none }),
   /**
    * Advances the simulation by `ticks` immediately (e2e tests and tools; ignores the speed
    * setting). Replicated, so every player's simulation steps at the same tick; the sequencer
    * moves its frame limit past the step, and only the host may send it in multiplayer.
    */
-  Step: defineCommand<{ ticks: number }, { tick: number }>('core.step'),
+  Step: defineCommand<{ ticks: number }, { tick: number }>('core.step', { validate: object({ ticks: int(0, 100000) }) }),
   /**
    * Test hook for the multiplayer resync (docs/MULTIPLAYER_PLAN.md phase 3): adds funds to this
    * player's simulation only, which makes it diverge from everyone else's on purpose.
    */
-  DebugDesync: defineCommand<{ funds: number }, void>('core.debugDesync', { when: 'any', net: 'local' }),
+  DebugDesync: defineCommand<{ funds: number }, void>('core.debugDesync', { when: 'any', net: 'local', validate: object({ funds: int(-1e9, 1e9) }) }),
 };
 
 export interface PerfModel {

@@ -4,9 +4,12 @@
   "private": true,
   "type": "module",
   "description": "Isopolis - an original isometric city builder for the browser",
+  "engines": {
+    "node": "^22.12.0 || >=24.0.0"
+  },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node server/build.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . && node scripts/check-architecture.mjs && node scripts/check-placeholders.mjs && npm run --silent assets:check",
@@ -15,29 +18,35 @@
     "test:e2e": "playwright test",
     "soak": "vitest run --config vitest.soak.config.ts",
     "shot": "node scripts/shot.mjs",
-    "check": "npm run typecheck && npm run lint && npm run test && npm run test:server && npm run build && npm run soak && npm run test:e2e",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run soak && npm run test:e2e",
     "demo:build": "vite-node scripts/build-demo.ts",
     "assets:build": "node scripts/build-assets.mjs",
-    "assets:check": "vite-node scripts/check-assets.ts",
-    "test:server": "npm --prefix server ci --no-audit --no-fund --silent && npm --prefix server run typecheck && npm --prefix server test"
+    "assets:check": "vite-node scripts/check-assets.ts"
   },
   "dependencies": {
+    "@geckos.io/client": "^3.1.0",
     "n8ao": "^2.0.2",
     "postprocessing": "^6.39.6",
-    "three": "^0.170.0",
-    "trystero": "0.26.0"
+    "three": "^0.170.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@geckos.io/server": "^3.1.0",
     "@playwright/test": "^1.65.0",
     "@types/node": "^22.20.5",
     "@types/three": "^0.170.0",
+    "@types/ws": "^8.18.2",
     "eslint": "^9.39.5",
     "fake-indexeddb": "^6.2.8",
+    "node-datachannel": "0.32.1",
     "prettier": "^3.10.1",
     "typescript": "5.8",
     "typescript-eslint": "^8.72.2",
     "vite": "^6.4.6",
-    "vitest": "^3.2.7"
+    "vitest": "^3.2.7",
+    "ws": "^8.22.0"
+  },
+  "allowScripts": {
+    "node-datachannel@0.32.1": true
   }
 }

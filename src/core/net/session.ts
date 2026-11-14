@@ -1,17 +1,16 @@
 /**
- * Sessions connect a SimClient to a sequencer. Every game runs in one:
- *  - `LoopbackSession` (single player, step 1.7): the sequencer lives in the main thread and
- *    frames go straight to the local simulation. Input delay 0, so the game feels as before.
- *  - `HostSession` / `GuestSession` (multiplayer, `core/net/multiplayer.ts`): the same, plus a
- *    transport to the other players.
+ * Sessions: where a SimClient's commands go. Every game runs in one:
+ *  - `LoopbackSession` (single player): a sequencer in the main thread paces the local simulation
+ *    and frames go straight to it.
+ *  - `ServerSession` (`serverSession.ts`, the city server): commands go to the server, which runs
+ *    the only simulation; the page only draws it.
  *
  * The SimClient talks to its session through `SessionPort`; the session talks back through
- * `ClientPort`. Neither knows about the network.
+ * `ClientPort`.
  */
 import { fail, type CommandResult } from '../bus/commands';
-import type { FrameMsg, SimState, ToClient, ToSim } from '../worker/protocol';
-import type { Intent } from './protocol';
-import { Sequencer } from './sequencer';
+import type { FrameMsg, SimState, ToSim } from '../worker/protocol';
+import { Sequencer, type Intent } from './sequencer';
 
 /** What a session may do with its client. */
 export interface ClientPort {
@@ -27,7 +26,7 @@ export interface ClientPort {
 export interface SessionPort {
   /** This player's id in the roster (0 in single player). */
   readonly player: number;
-  /** False when this player's game must not autosave (a guest: the city is the host's). */
+  /** False when this player's game must not autosave (the city server's city is not the player's). */
   readonly autosave?: boolean;
   attach(client: ClientPort): void;
   /** A replicated command: sequence it; its result comes back from the simulation under `id`. */
@@ -38,8 +37,6 @@ export interface SessionPort {
   onState(state: SimState): void;
   /** Every command result, before its promise resolves. */
   onResult(id: number, result: CommandResult<unknown>): void;
-  /** Worker messages meant for the session (network snapshots, hash reports). */
-  onWorker?(msg: ToClient): void;
   /** Starts pacing (timers). */
   start(): void;
   close(): void;
@@ -61,14 +58,10 @@ export class LoopbackSession implements SessionPort {
   private pumping = false;
 
   /** @param sequencer an existing sequencer to take back (a host that stops hosting keeps its city). */
-  constructor(now: () => number = () => performance.now(), sequencer?: Sequencer) {
+  constructor(now: () => number = () => performance.now()) {
     const emit = (frame: FrameMsg): void => this.client?.post(frame);
     const reject = (intent: Intent, error: string): void => this.client?.resolve(intent.seq, fail(error));
-    if (sequencer) {
-      sequencer.retarget(emit, reject);
-      sequencer.inputDelay = 0;
-      this.sequencer = sequencer;
-    } else this.sequencer = new Sequencer({ emit, now, reject });
+    this.sequencer = new Sequencer({ emit, now, reject });
   }
 
   attach(client: ClientPort): void {

@@ -1,5 +1,6 @@
 /** power slice contract. SPEC.md section 9. */
 import { defineCommand, defineModel, defineQuery } from '@core/bus';
+import { object, tileList } from '@core/bus/validate';
 
 /** Surface kind id of a power line on otherwise empty land. */
 export const SURFACE_POWER_LINE = 20;
@@ -25,7 +26,7 @@ export const PowerQ = defineQuery<PowerQueries>('power');
 
 export const PowerCommands = {
   /** Builds power lines along the dragged tiles (crossing roads and rails where needed). */
-  Line: defineCommand<{ tiles: number[] }, { built: number }>('power.line', { undoable: true }),
+  Line: defineCommand<{ tiles: number[] }, { built: number }>('power.line', { undoable: true, validate: object({ tiles: tileList() }) }),
 };
 
 export interface PowerStats {

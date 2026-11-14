@@ -427,8 +427,130 @@ the status column of the plan first when resuming.
 
 - Phase 4 (self-hosted relay) was built by a subagent in its own worktree against the frozen
   interfaces and merged fast-forward (commits 7fc0fbf..0113d26); details in the plan and
-  docs/SELF_HOSTING.md. Manual run: relay on 127.0.0.1, game built with VITE_RELAY_URL, two
+  docs/SELF_HOSTING.md. Manual run: relay on 127.0.0.1, game built with a build-time relay URL (since removed), two
   Chromium pages hosting and joining through it, both hashes `d111d235` at tick 746.
 - `npm run check` (now including `test:server`): exit 0. 392 unit and integration tests, 25 relay
   tests, soak 3 tests (109,436 residents, as before multiplayer), 25 end-to-end tests (the 17
   pre-existing ones unchanged, 6 multiplayer, determinism in Chromium, Firefox and WebKit).
+
+# Multiplayer v2 (docs/MULTIPLAYER_SERVER_PLAN.md), branch multiplayer-server
+
+Run by `/implement-parallel-native` (one coordinator, four parallel workers, then an independent
+review). Started 2026-11-14 from `main` at 557f1ae. Read this section and the plan's Status column
+first when resuming.
+
+## Baseline before any change (2026-11-14)
+
+- Warp, headless (`npx vite-node scripts/measure-warp-node.ts -- --seconds 10`, demo city, the
+  in-process SimHost paced by the loopback sequencer): 1,894 / 2,061 / 1,937 ticks/s.
+- Warp in the browser worker (`node scripts/measure-warp.mjs --url "http://127.0.0.1:4199/?demo&quality=low" --seconds 15`,
+  production build under `vite preview`): median 5,200 / 5,079 ticks/s (window rate 4,425 / 4,637).
+
+## Phases 1-2 and the parallel parts (2026-11-14)
+
+- Phase 1 by the coordinator: `core/net/wire.ts` (binary format, PROTOCOL_VERSION 2), `core/net/link.ts`
+  (ServerLink, WebSocketLink), `core/net/serverSession.ts` (ServerSession + RemoteConnection),
+  `server/` (simWorker, cityProtocol, diffMerge, city, cities, connection, limits, hosts, peer,
+  validate, commandTable, store, plugin, vite shim, build.mjs), `scripts/buildId.mjs`,
+  `SimHost.reportAll`, `SimClient.useConnection` and `onPending`, `?mp=server` / `?city=` in
+  `app/main.ts`, the city server UI in `features/multiplayer/server.ts`. The old relay moved to
+  `relay/` until phase 4.5 removes it.
+- Phase 2 server rules by the coordinator: join/resume/hold, owner token, roles, `cityRefusal`,
+  validators registry (`defineCommand({ validate })`, `core/bus/validate.ts`), votes, limits, queue,
+  autosave and crash restart.
+- Parallel workers (Sonnet 5.5, T3 delegate_task): (1) validators for every replicated/host command +
+  `tests/integration/server-validators.test.ts` (coverage + fuzz through a real server); (2) WebRTC:
+  `core/net/datagram.ts`, `geckosTransport.ts`, `serverTransport.ts`, `server/geckos.ts` and their
+  tests; (3) the optimistic ghost `features/multiplayer/ui/ghosts.ts`; (4) `server-coop`,
+  `server-persistence` and `tests/soak/server.soak.ts`.
+- Integration fixes: vitest runs in the forks pool (node-datachannel aborts natively inside worker
+  threads); a real node-datachannel client with its candidates cut aborts vitest's fork, so the
+  blocked-UDP fallback test uses a geckos client that never opens, and abandoned real handshakes are
+  tested in a plain Node child process (`tests/integration/fixtures/abandonedHandshakes.mjs`: 25
+  survived). Server bugs found by worker 4 and fixed: two pages of the owner fought for the place
+  for ever (new ERROR code REPLACED: the older page stops); a shutdown or idle save was skipped
+  when an autosave was in flight (stop now waits for it and saves again).
+- Bandwidth (step 4.4, measured): at continuous Warp on a 256x256 city one client got ~598 KB/s,
+  almost all of it eight bulk layers recomputed whole every month. Now slices mark them in
+  `LayerSpec.sync`: `slow` (traffic: everyone, at most 1/s) and `demand` (land value, pollution,
+  crime, the four service coverages: only to pages that show that overlay, VIEW message, at most
+  2/s); read models at most 2/s. Result: 27.6 KB/s at continuous Warp (10.0 KB/s after
+  permessage-deflate), and in the soak 20.8 KB/s per client with 8 players. Single player is
+  unchanged (the browser's worker still sends every synced layer).
+- Verified: `npm run typecheck`, `npx eslint src server tests`, architecture and placeholder checks,
+  `npx vitest run` 514 tests, `SOAK_SECONDS=60` server soak (3 tests) green.
+
+Next: phase 3.7 docs, phase 4 (cities UI check, e2e, removal 4.5, docs 4.7), Warp after 4.5.
+- (later, same day) `tests/e2e/server-multiplayer.spec.ts` passes in Chromium against `vite preview`:
+  host from the Multiplayer menu, join with the invite link in a second browser context, build from
+  both pages, chat, close and reopen the tab (same player, colour, own undo), over WebRTC and over
+  `?mptransport=ws`; and a static host without the server says "unreachable". Screenshots 19 and
+  20 updated (the badge shows "City server · 2 players · WebRTC"). Fixes found by it: over WebRTC a
+  closed tab is noticed only when the connection times out, so the page closes its link on
+  `pagehide` (CLOSE at once, place held), the server lets a RESUME take over a place whose
+  connection has been silent for 5 s, and answers BUSY (the page asks again every 1.1 s, 7 times)
+  while it is still live. playwright.config.ts takes `E2E_PORT` (4173 was taken by another
+  project's preview on this machine) and keeps the e2e cities in `tmp/e2e-cities`.
+
+## Phase 4 and the Definition of Done (2026-11-14)
+
+- 4.5 removal: `core/net/{multiplayer,relay,trysteroTransport,wsTransport,transport,protocol}.ts`,
+  the relay folder (`relay/`, formerly `server/`), `tests/integration/multiplayer.test.ts` (its
+  scenarios are in `tests/integration/server-coop.test.ts`), the BroadcastChannel e2e spec (replaced
+  by the city server spec, now `tests/e2e/multiplayer.spec.ts`), `SimHost` hash reports and follower
+  snapshots, the sequencer's relay methods and input delay, `trystero`, `test:server`, `?join=` and
+  `?mp=server` links. The build-time TURN and relay URL variables are gone from code and docs (only
+  the one-shot prompt that asked for their removal still names them).
+- Rule 6 in `scripts/check-architecture.mjs`: nothing the city server reaches may be client code,
+  Three.js or touch the DOM (checked by adding a UI import to a server file: it fails).
+- Shutdown: Vite's SIGTERM handler exited before the save; the plugin now saves inside Vite's
+  awaited `server.close()` and handles SIGINT. Checked against a real `vite preview`: found a city,
+  build, SIGTERM, start again, reload: founded city, road and owner back; SIGINT writes the files too.
+- Docs: README "Play with friends", `docs/SELF_HOSTING.md` (rewritten), `docs/ARCHITECTURE.md` net
+  layer, `docs/DECISIONS.md` ("Authoritative city server instead of lockstep" and the rest),
+  `docs/MULTIPLAYER_PLAN.md` marked replaced, the plan's statuses and measured budgets.
+- Optimistic ghost checked in the browser with `?mptransport=ws&mplatency=2500`: a 6x15 zone drag
+  shows 90 marks in the player's colour while pending, none after the result.
+
+Definition of Done, with evidence:
+
+1. Plan status: every step of phases 1-4 is done or verified; 3.8 (tailnet check) and 4.8 (two
+   machines, internet) stay `todo (owner)` with instructions in the plan and SELF_HOSTING.
+2. Single player: `E2E_PORT=4197 npm run check` ran typecheck, lint, 503 unit/integration tests,
+   build, soak (6 tests: city, determinism, server) and e2e: 20 passed, 2 failed while another
+   project's tests held the machine at load 18 (a screenshot timeout in game.spec "demo city loads"
+   and a model-count comparison in models.spec "missing model files"); both passed when run again.
+   The determinism golden test passed in Chromium, Firefox and WebKit. Warp equal before and after
+   (headless 1,894-2,061 vs 1,864-1,998; browser interleaved A/B 3,542-3,721 vs 3,565-3,713). A
+   static host says "unreachable" (e2e).
+3. One port: `vite preview` serves the page, `/mp/health`, `/mp` and `/.wrtc/v2` (e2e, real-server
+   tests); wrong Host/Origin refused and an old build told to reload (server.test.ts, server-coop).
+4. Two-page e2e over WebRTC and `?mptransport=ws` (tests/e2e/multiplayer.spec.ts).
+5. Server rules, limits, queue, fuzzing: server-coop (34 tests), server-validators (fuzz of every
+   command through a real server), server.test.ts.
+6. WebRTC: real-server.test.ts (node-datachannel browser joins over WebRTC; equal state with a
+   WebSocket client; 30 % loss with reordering delivers every frame in order in net-unordered;
+   fallback within 5.5 s).
+7. Persistence: server-persistence.test.ts (two cities, restart from Memory and File stores, crash
+   restart, idle stop) and the manual SIGTERM/SIGINT check.
+8. Removal: as above; `package.json` has no `trystero`.
+9. Budgets: in the plan's "Measured budgets" table.
+10. Docs: as above.
+
+## Independent review, round 1 (GPT-6.1 Sol, high)
+
+1 Major, 5 Minor, all confirmed and fixed, with regressions in `src/core/net/datagram.test.ts` and
+`tests/integration/server-review.test.ts`: empty or tiny continuation chunks could grow a WebRTC
+peer's reassembly without bound (now malformed / bounded parts); a worker dying during a save
+left the save pending for ever (save waiters settle on a crash); concurrent uploads could pass
+the running-city limit (an upload holds its place from the start); an uploaded city nobody joined
+never stopped (idle timer whenever a city runs empty); queue promotion ignored the per-address
+limit; autosave now at most once a second (every month at the fixed speeds). `npx vitest run`:
+50 files, 509 tests.
+
+## Independent review, round 2
+
+Round-1 fixes confirmed. One Minor: a month change inside the 1 s autosave throttle was never
+saved if no later diff retried it. Now the month stays due and a timer saves it as soon as
+allowed (also when the city pauses right after). Regression in `server-review.test.ts`.
+`npx vitest run`: 50 files, 510 tests.
