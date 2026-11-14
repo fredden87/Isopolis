@@ -201,6 +201,47 @@ export class Sequencer {
     for (const intent of backlog) this.submit(intent);
   }
 
+  /**
+   * Ends a hold without a reset (a host command failed, or its sender left before it ran) and
+   * stamps the backlog. The city was not replaced, so the limit and the speed stay as they were.
+   */
+  resume(): void {
+    if (!this.held) return;
+    this.held = false;
+    const backlog = this.backlog;
+    this.backlog = [];
+    for (const intent of backlog) this.submit(intent);
+  }
+
+  // ------------------------------------------------------------ relay (phase 4.3)
+
+  /**
+   * Relay pacing: raises the frame limit to `upTo` (at most `maxStep` above the current limit)
+   * and emits a frame. The relay runs no wall clock of its own; its clock client asks for ticks.
+   * Ignored while held, and when it would not raise the limit. Returns true when a frame went out.
+   */
+  extendTo(upTo: number, maxStep = 20000): boolean {
+    if (this.held || !Number.isFinite(upTo)) return false;
+    const target = Math.min(Math.floor(upTo), this.upTo + maxStep);
+    if (target <= this.upTo) return false;
+    this.upTo = target;
+    this.send([]);
+    return true;
+  }
+
+  /**
+   * A pacer (the clock client's local sequencer, which never sends frames to followers) learns
+   * the relay's limit from the frames it receives. Never lowers the limit.
+   */
+  observe(upTo: number): void {
+    if (Number.isFinite(upTo) && upTo > this.upTo) this.upTo = Math.floor(upTo);
+  }
+
+  /** Numbers future frames after `frame` (a relay that continues from a snapshot or its log). */
+  continueFrom(frame: number): void {
+    if (Number.isFinite(frame) && frame > this.seq) this.seq = Math.floor(frame);
+  }
+
   private send(cmds: FrameCmd[]): void {
     this.seq++;
     this.opts.emit({ t: 'frame', seq: this.seq, upTo: this.upTo, cmds });

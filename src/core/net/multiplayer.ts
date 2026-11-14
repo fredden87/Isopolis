@@ -71,7 +71,7 @@ const PING_MS = 2000;
 const REJOIN_MS = 5000;
 
 /** A short digest of a per-slice report: equal digests mean equal states. */
-function digestOf(slices: Record<string, string>): string {
+export function digestOf(slices: Record<string, string>): string {
   const h = new Hasher();
   for (const k of Object.keys(slices).sort()) h.str(k).str(slices[k]!);
   return h.digest();
@@ -612,19 +612,19 @@ export class GuestSession extends Emitter implements MultiplayerSession {
   status: SessionStatus = 'connecting';
   roster: RosterEntry[] = [];
   options: RoomOptions = { ...DEFAULT_ROOM_OPTIONS };
-  private client: ClientPort | null = null;
-  private host: PeerId | null = null;
-  private lastFrame = 0;
+  protected client: ClientPort | null = null;
+  protected host: PeerId | null = null;
+  protected lastFrame = 0;
   private stopTimer: (() => void) | null = null;
   private ownHashes = new Map<number, Record<string, string>>();
-  private readonly now: () => number;
+  protected readonly now: () => number;
   private helloSent = new Set<PeerId>();
   /** Replicated commands sent before the welcome wait here. */
   private early: Array<{ id: number; name: string; payload: unknown }> = [];
 
   constructor(
-    private readonly transport: Transport,
-    private readonly opts: GuestOptions,
+    protected readonly transport: Transport,
+    protected readonly opts: GuestOptions,
   ) {
     super();
     this.now = opts.now ?? (() => performance.now());
@@ -661,7 +661,7 @@ export class GuestSession extends Emitter implements MultiplayerSession {
     this.transport.close();
   }
 
-  private sayHello(peer: PeerId): void {
+  protected sayHello(peer: PeerId): void {
     if (this.status === 'joined' || this.status === 'refused' || this.helloSent.has(peer)) return;
     this.helloSent.add(peer);
     this.sendHello(peer);
@@ -685,15 +685,15 @@ export class GuestSession extends Emitter implements MultiplayerSession {
     this.transport.send(this.host, { t: 'intent', intent: { player: this.player, seq: id, name, payload } });
   }
 
-  runHost(id: number): void {
+  runHost(id: number, _name?: string, _payload?: unknown): void {
     this.client?.resolve(id, fail('Only the host can replace the city'));
   }
 
-  onState(): void {
+  onState(_state?: SimState): void {
     // Guests do not pace: they follow the host's frames.
   }
 
-  onResult(): void {
+  onResult(_id?: number, _result?: CommandResult<unknown>): void {
     // Nothing to do: results come from this player's own simulation.
   }
 
@@ -702,7 +702,12 @@ export class GuestSession extends Emitter implements MultiplayerSession {
     if (msg.t !== 'hashAt') return;
     this.ownHashes.set(msg.tick, msg.slices);
     if (this.ownHashes.size > GUEST_HASHES_KEPT) this.ownHashes.delete(this.ownHashes.keys().next().value!);
-    if (this.host && this.status === 'joined') this.transport.send(this.host, { t: 'hash', tick: msg.tick, hash: digestOf(msg.slices) });
+    this.reportHash(msg.tick, digestOf(msg.slices));
+  }
+
+  /** Sends one month's digest to the host (a relay session batches them). */
+  protected reportHash(tick: number, hash: string): void {
+    if (this.host && this.status === 'joined') this.transport.send(this.host, { t: 'hash', tick, hash });
   }
 
   private heartbeat(): void {
@@ -719,7 +724,7 @@ export class GuestSession extends Emitter implements MultiplayerSession {
     this.transport.send(this.host, { t: 'ping', at: this.now() });
   }
 
-  private receive(from: PeerId, msg: NetMessage): void {
+  protected receive(from: PeerId, msg: NetMessage): void {
     if (msg.t === 'welcome') {
       if (this.status === 'joined' || this.status === 'refused') return;
       if (this.status === 'lost' && from !== this.host) return;
@@ -779,12 +784,12 @@ export class GuestSession extends Emitter implements MultiplayerSession {
     }
   }
 
-  private joinWith(w: Extract<NetMessage, { t: 'welcome' }>): void {
+  protected joinWith(w: Extract<NetMessage, { t: 'welcome' }>): void {
     this.player = w.playerId;
     this.token = w.token;
     this.opts.remember?.(w.playerId, w.token);
     this.client?.post({ t: 'net', player: w.playerId, hashes: true });
-    this.client?.post({ t: 'loadSnapshot', snapshot: w.snapshot as FollowerSnapshot, reason: 'join' });
+    this.loadWelcome(w);
     this.lastFrame = w.frame;
     this.status = 'joined';
     this.setRoster(w.roster, w.options);
@@ -794,6 +799,11 @@ export class GuestSession extends Emitter implements MultiplayerSession {
     for (const e of early) this.submit(e.id, e.name, e.payload);
   }
 
+  /** Replaces this simulation with the welcome's snapshot (a relay room's creator already has it). */
+  protected loadWelcome(w: Extract<NetMessage, { t: 'welcome' }>): void {
+    this.client?.post({ t: 'loadSnapshot', snapshot: w.snapshot as FollowerSnapshot, reason: 'join' });
+  }
+
   private setRoster(roster: RosterEntry[], options: RoomOptions): void {
     this.roster = roster;
     this.options = options;
@@ -801,10 +811,10 @@ export class GuestSession extends Emitter implements MultiplayerSession {
     this.emit({ type: 'roster', roster, options });
   }
 
-  private hostLost(): void {
-    if (this.status === 'lost') return;
+  protected hostLost(detail = 'The host has left the game'): void {
+    if (this.status === 'lost' || this.status === 'refused') return;
     this.status = 'lost';
-    this.emit({ type: 'status', status: 'lost', detail: 'The host has left the game' });
+    this.emit({ type: 'status', status: 'lost', detail });
   }
 
   /** Asks the host for a speed (the host decides, a vote counts, or anyone may: room option). */

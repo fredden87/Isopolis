@@ -101,7 +101,45 @@ export type NetMessage =
   | { t: 'pong'; at: number }
   /** Guest → host: frames up to `frame` are applied (slow-guest detection). */
   | { t: 'ack'; frame: number; tick: number }
-  | { t: 'bye' };
+  | { t: 'bye' }
+  // ---- relay only (docs/MULTIPLAYER_PLAN.md phase 4): a client talks to a self-hosted relay that
+  // runs the sequencer but no simulation. The relay speaks the host's messages above as well.
+  /** Relay → client, first message: prove that you know the room password. */
+  | { t: 'challenge'; nonce: string }
+  /** Creator → relay, before its `auth`: create this room with this password verifier. */
+  | { t: 'create'; room: string; keyHash: string }
+  /** Client → relay: HMAC-SHA256 of the challenge nonce, keyed with the room's verifier. */
+  | { t: 'auth'; room: string; mac: string }
+  /** Relay → client: you are (or are no longer) the clock that paces the room (step 4.3). */
+  | { t: 'clock'; on: boolean }
+  /** Clock client → relay: raise the frame limit to `upTo`; the clock's own state comes along. */
+  | { t: 'tick'; upTo: number; state: RelayClockState }
+  /** Relay → clock client: send a snapshot of your simulation. Creator → relay: id 0, the first city. */
+  | { t: 'snapshotReq'; id: number }
+  | { t: 'snapshot'; id: number; snapshot: NetSnapshot }
+  /** Client → relay: month digests in batches (the clock's are the reference; it may add per-slice hashes). */
+  | { t: 'hashes'; reports: Array<{ tick: number; hash: string; slices?: Record<string, string> }> }
+  /** Host-role client → relay: stop stamping, a host command (new game, load) will replace the city. */
+  | { t: 'hold' }
+  /** Relay → that client: stamping stopped after frame `frame`. */
+  | { t: 'held'; frame: number }
+  /** Host-role client → relay: the new city; every other player is resynced to it. */
+  | { t: 'replace'; snapshot: NetSnapshot }
+  /** Host-role client → relay: the host command failed, carry on with the old city. */
+  | { t: 'release' }
+  /** Host-role client → relay: room options and roles (as HostSession.setOptions / setRole). */
+  | { t: 'options'; options: Partial<RoomOptions> }
+  | { t: 'role'; player: number; role: Exclude<Role, 'host'> };
+
+/** What the clock client reports with each tick request (the relay learns speed and founding). */
+export interface RelayClockState {
+  tick: number;
+  speed: number;
+  founded: boolean;
+  frame: number;
+  upTo: number;
+  speedCmds: number;
+}
 
 /** JSON text of a message (typed arrays compressed as in save files). */
 export function encodeMessage(msg: NetMessage): string {

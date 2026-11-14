@@ -6,7 +6,7 @@
  * The networking itself lives in `core/net`; this slice only shows it.
  */
 import type { ClientCore } from '@core/client';
-import { HostSession, LoopbackSession, type MultiplayerSession, type Role, type RosterEntry, type SessionEvent } from '@core/net';
+import { HostSession, LoopbackSession, RelaySession, type MultiplayerSession, type Role, type RoomOptions, type RosterEntry, type SessionEvent } from '@core/net';
 import { h } from '@core/ui';
 import { availableTransports, inviteUrl, startHosting, storedName, storeName, TRANSPORT_LABELS, type Invite, type TransportKind } from './connect';
 import { CursorLayer } from './ui/cursors';
@@ -23,6 +23,19 @@ export interface MultiplayerControl {
 }
 
 const CURSOR_HZ = 10;
+
+/** What the Players window needs to change roles and room options (the host, or a relay room's host player). */
+interface RoomControl {
+  readonly options: RoomOptions;
+  setRole(player: number, role: Exclude<Role, 'host'>): void;
+  setOptions(options: Partial<RoomOptions>): void;
+}
+
+function roomControl(s: MultiplayerSession): RoomControl | null {
+  if (s instanceof HostSession) return s;
+  if (s instanceof RelaySession && s.role === 'host') return s;
+  return null;
+}
 
 export function registerClient(client: ClientCore): MultiplayerControl {
   const { ui } = client;
@@ -126,6 +139,8 @@ export function registerClient(client: ClientCore): MultiplayerControl {
     started.session.start();
     invite = started.invite;
     use(started.session);
+    // Over the relay the room exists once the server has welcomed us: only then share the link.
+    if (started.session instanceof RelaySession) await joined(started.session);
     return inviteUrl(started.invite);
   };
 
@@ -204,7 +219,14 @@ export function registerClient(client: ClientCore): MultiplayerControl {
       return;
     }
     void ui.dialogs
-      .confirm('Leave the game', 'Leave this shared city? Use File ▸ Save first to keep a copy of it.', 'Leave', true)
+      .confirm(
+        'Leave the game',
+        session.transportKind === 'relay'
+          ? 'Leave this shared city? It stays on the relay server: open the invite link again to come back.'
+          : 'Leave this shared city? Use File ▸ Save first to keep a copy of it.',
+        'Leave',
+        true,
+      )
       .then((yes) => {
         if (!yes || !session) return;
         session.leave();
@@ -235,11 +257,11 @@ export function registerClient(client: ClientCore): MultiplayerControl {
           return;
         }
         const s = session;
-        const isHost = s instanceof HostSession;
+        const control = roomControl(s);
         const list = h('div', { class: 'mp-players' });
-        for (const r of s.roster) list.append(playerRow(r, isHost ? (s as HostSession) : null));
+        for (const r of s.roster) list.append(playerRow(r, control));
         body.append(list);
-        if (isHost) body.append(optionsPanel(s as HostSession));
+        if (control) body.append(optionsPanel(control));
         else {
           const o = s.options;
           body.append(
@@ -252,7 +274,7 @@ export function registerClient(client: ClientCore): MultiplayerControl {
           );
         }
       };
-      const playerRow = (r: RosterEntry, hs: HostSession | null): HTMLElement => {
+      const playerRow = (r: RosterEntry, hs: RoomControl | null): HTMLElement => {
         const role: HTMLElement =
           hs && r.role !== 'host'
             ? (h(
@@ -274,7 +296,7 @@ export function registerClient(client: ClientCore): MultiplayerControl {
           r.online ? role : h('span', { class: 'iso-muted' }, 'away'),
         );
       };
-      const optionsPanel = (hs: HostSession): HTMLElement => {
+      const optionsPanel = (hs: RoomControl): HTMLElement => {
         const o = hs.options;
         const sel = (key: string, value: string, options: Array<[string, string]>, set: (v: string) => void): HTMLElement =>
           h('select', { class: 'iso-select', dataset: { mpOption: key }, onchange: (ev: Event) => set((ev.target as HTMLSelectElement).value) }, ...options.map(([v, l]) => h('option', { value: v, selected: v === value }, l)));
@@ -347,6 +369,25 @@ export function registerClient(client: ClientCore): MultiplayerControl {
     inviteLink: () => (invite ? inviteUrl(invite) : null),
     chatLog,
   };
+}
+
+/** Resolves when a session has joined its room; rejects when it is refused or lost first. */
+function joined(s: MultiplayerSession, ms = 20000): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (s.status === 'joined') return resolve();
+    const timer = setTimeout(() => done(new Error('The relay server did not answer')), ms);
+    const off = s.on((e) => {
+      if (e.type !== 'status') return;
+      if (e.status === 'joined') done(null);
+      else if (e.status === 'refused' || e.status === 'lost') done(new Error(e.detail ?? 'The relay server refused the room'));
+    });
+    const done = (err: Error | null): void => {
+      clearTimeout(timer);
+      off();
+      if (err) reject(err);
+      else resolve();
+    };
+  });
 }
 
 function isMultiplayer(s: unknown): s is MultiplayerSession {
