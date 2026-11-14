@@ -34,6 +34,11 @@ export function turnFromEnv(env: Record<string, string | undefined>): TurnSettin
   return { urls, username: env['VITE_TURN_USERNAME'] || undefined, credential: env['VITE_TURN_CREDENTIAL'] || undefined };
 }
 
+/** The ICE servers a connection uses: STUN, plus the TURN server when the build has one. */
+export function iceServers(turn: TurnSettings | null): RTCIceServer[] {
+  return turn ? [...STUN_SERVERS, { urls: turn.urls, username: turn.username, credential: turn.credential }] : STUN_SERVERS;
+}
+
 interface TrysteroRoom {
   makeAction: (ns: string) => { send: (data: string, opts?: { target?: string | null }) => Promise<void>; onMessage: ((data: string, ctx: { peerId: string }) => void) | null };
   ping: (id: string) => Promise<number>;
@@ -65,8 +70,9 @@ export class TrysteroTransport implements Transport {
       {
         appId: APP_ID,
         password,
-        rtcConfig: { iceServers: STUN_SERVERS },
-        ...(turn ? { turnConfig: [{ urls: turn.urls, username: turn.username, credential: turn.credential }] } : {}),
+        // One list: Trystero spreads rtcConfig over its own servers, so a separate turnConfig
+        // would be overwritten by the STUN-only list.
+        rtcConfig: { iceServers: iceServers(turn) },
       },
       roomId,
     );

@@ -194,6 +194,14 @@ export class HostSession extends Emitter implements MultiplayerSession {
   // ------------------------------------------------------------ own client
 
   submit(id: number, name: string, payload: unknown): void {
+    // In a vote room the host's speed buttons are a vote like everyone else's.
+    if (name === SPEED_COMMAND && this.options.speed === 'vote') {
+      const before = this.sequencer.currentSpeed;
+      this.vote(0, Number((payload as { speed?: unknown } | null)?.speed));
+      if (this.sequencer.currentSpeed === before) this.client?.resolve(id, fail('Your vote for the speed was counted'));
+      else this.client?.resolve(id, { ok: true, data: undefined, cost: 0 });
+      return;
+    }
     this.sequencer.submit({ player: 0, seq: id, name, payload });
   }
 
@@ -718,9 +726,9 @@ export class GuestSession extends Emitter implements MultiplayerSession {
       return;
     }
     if (this.status !== 'joined' || !this.host || !this.client) return;
-    // Frames the simulation has received (not just this session): a slow worker shows as behind.
+    // Frames the simulation has finished (not just received): a slow worker shows as behind.
     const state = this.client.state();
-    this.transport.send(this.host, { t: 'ack', frame: state.frame, tick: state.tick });
+    this.transport.send(this.host, { t: 'ack', frame: state.doneFrame, tick: state.tick });
     this.transport.send(this.host, { t: 'ping', at: this.now() });
   }
 

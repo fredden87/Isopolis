@@ -19,6 +19,7 @@ const EMPTY_STATE: SimState = {
   difficulty: 1,
   seed: 1,
   frame: 0,
+  doneFrame: 0,
   upTo: 0,
   late: 0,
   speedCmds: 0,

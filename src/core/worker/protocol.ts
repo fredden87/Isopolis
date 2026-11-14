@@ -18,6 +18,11 @@ export interface SimState {
   seed: number;
   /** Sequence number of the last frame the simulation received (0 before the first). */
   frame: number;
+  /**
+   * Last frame the simulation has finished: its ticks are run and its commands applied (a paused
+   * simulation with nothing queued has finished every frame it received).
+   */
+  doneFrame: number;
   /** Highest tick the simulation may run to (the last frame's `upTo`). */
   upTo: number;
   /** Commands that arrived after their tick had passed (always 0 unless something is wrong). */

@@ -53,6 +53,9 @@ export class SimHost {
   private perfMs = 0;
   private perfSince = -1;
   private speedCmds = 0;
+  /** Frames received but not finished, oldest first (seq and limit). */
+  private unfinished: Array<{ seq: number; upTo: number }> = [];
+  private doneFrame = 0;
   private tickMs = 0.5;
   private pumping = false;
   private again = false;
@@ -77,6 +80,9 @@ export class SimHost {
       // The city was replaced: commands sequenced for the old one never run.
       if (!this.loading) this.dropQueue('The city was replaced before this command ran');
       this.upTo = sim.clock.tick;
+      // Frames of the old city are over.
+      this.unfinished = [];
+      this.doneFrame = this.frameSeq;
     });
     sim.events.on(CoreEvents.MonthStarted, () => {
       if (this.hashes) this.hashDue = true;
@@ -111,6 +117,7 @@ export class SimHost {
     }
     if (msg.t === 'frame') {
       this.frameSeq = msg.seq;
+      this.unfinished.push({ seq: msg.seq, upTo: msg.upTo });
       if (msg.upTo > this.upTo) this.upTo = msg.upTo;
       for (const c of msg.cmds) this.enqueue(c);
       this.pump();
@@ -201,6 +208,8 @@ export class SimHost {
     this.speed = snap.extra.speed;
     this.upTo = snap.extra.upTo;
     this.frameSeq = snap.extra.frame;
+    this.doneFrame = snap.extra.frame;
+    this.unfinished = [];
     this.queue = structuredClone(snap.extra.queue);
     this.recent = structuredClone(snap.extra.recent ?? []);
     this.speedCmds = snap.extra.speedCmds ?? 0;
@@ -260,6 +269,7 @@ export class SimHost {
       this.reportHash();
     }
     if (ran > 0) this.measure(t0, ran);
+    this.updateDone();
     this.flush(applied > 0 || this.results.length > 0);
     if (more && this.timer === null) this.timer = setTimeout(() => this.resume(), 0);
     // Waiting for the sequencer while the game runs: report again soon. The session paces on
@@ -292,6 +302,18 @@ export class SimHost {
       this.perfTicks = 0;
       this.perfMs = 0;
       this.perfSince = after;
+    }
+  }
+
+  /** Moves `doneFrame` past every frame whose ticks have run and whose commands are applied. */
+  private updateDone(): void {
+    const oldest = this.queue.length > 0 ? Math.min(...this.queue.map((c) => c.tick)) : Infinity;
+    const idle = !this.running && this.queue.length === 0;
+    while (this.unfinished.length > 0) {
+      const f = this.unfinished[0]!;
+      if (!idle && (this.sim.clock.tick < f.upTo || oldest <= f.upTo)) break;
+      this.doneFrame = f.seq;
+      this.unfinished.shift();
     }
   }
 
@@ -332,6 +354,7 @@ export class SimHost {
       difficulty: sim.city.difficulty,
       seed: sim.city.seed,
       frame: this.frameSeq,
+      doneFrame: this.doneFrame,
       upTo: this.upTo,
       late: this.late,
       speedCmds: this.speedCmds,

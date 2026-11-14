@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { SimClient } from '@core/client';
-import { GuestSession, HostSession, LoopbackSession, MemoryHub, type MemoryTransport } from '@core/net';
+import { GuestSession, HostSession, iceServers, LoopbackSession, MemoryHub, type MemoryTransport } from '@core/net';
 import { CoreCommands, CoreEvents, CoreModels } from '@core/sim';
 import { localConnection, type LocalConnection } from '@core/worker';
 import { SIM_SLICES } from '../../src/app/simSlices';
@@ -239,13 +239,14 @@ describe('multiplayer sessions (phases 2 and 3)', () => {
     const h = await host(hub, 'Mira', () => performance.now() + offset);
     const g = await guest(hub, 'Ola');
     await until('the guest to join', () => g.session.status === 'joined');
-    // A slow machine: the guest's simulation stops reading frames.
-    const held: unknown[] = [];
-    const post = g.conn.post.bind(g.conn);
+    // A slow machine: the guest's simulation receives frames but cannot run them.
+    const worker = g.conn.host as unknown as { pump: () => void };
+    const pump = worker.pump.bind(worker);
     let slow = true;
-    g.conn.post = (msg) => {
-      if (slow && msg.t === 'frame') held.push(msg);
-      else post(msg);
+    let held = 0;
+    worker.pump = () => {
+      if (slow) held++;
+      else pump();
     };
     const resynced: string[] = [];
     g.session.on((e) => {
@@ -257,7 +258,8 @@ describe('multiplayer sessions (phases 2 and 3)', () => {
     await new Promise((r) => setTimeout(r, 500));
     const hostTick = h.conn.sim.clock.tick;
     expect(hostTick).toBeGreaterThan(5);
-    expect(held.length).toBeGreaterThan(3);
+    expect(held).toBeGreaterThan(3);
+    expect(g.client.state.frame).toBeGreaterThan(g.client.state.doneFrame);
     // The host keeps going while the guest is stuck...
     await new Promise((r) => setTimeout(r, 300));
     expect(h.conn.sim.clock.tick).toBeGreaterThan(hostTick);
@@ -293,13 +295,14 @@ describe('multiplayer sessions (phases 2 and 3)', () => {
     const spending = h.client.models.get(CoreModels.Spending)!;
     expect(spending.players.map((p) => p.name)).toEqual(['Mira', 'Ola']);
     expect(spending.players.find((p) => p.name === 'Ola')!.spent).toBeGreaterThan(0);
-    // Speed by majority vote: the guest's vote alone is half, the host's vote makes a majority.
+    // Speed by majority vote: one of two votes is not a majority, for the host as for a guest.
     h.session.setOptions({ speed: 'vote' });
     await until('the options', () => g.session.options.speed === 'vote');
+    expect(await h.client.exec(CoreCommands.SetSpeed, { speed: 3 })).toEqual({ ok: false, error: 'Your vote for the speed was counted' });
     const voted = await g.client.exec(CoreCommands.SetSpeed, { speed: 2 });
     expect(voted).toEqual({ ok: false, error: 'Your vote for the speed was counted' });
     expect(h.client.state.speed).toBe(0);
-    h.session.voteSpeed(2);
+    expect((await h.client.exec(CoreCommands.SetSpeed, { speed: 2 })).ok).toBe(true);
     await until('the vote to pass', () => h.client.state.speed === 2);
   }, 60000);
 
@@ -324,6 +327,13 @@ describe('multiplayer sessions (phases 2 and 3)', () => {
     expect(h.conn.sim.hash()).toBe(before);
     expect(h.session.roster).toHaveLength(2);
   }, 30000);
+
+  it('a TURN server from the build variables is part of the ICE servers every connection uses', () => {
+    expect(iceServers(null).every((s) => String(s.urls).includes('stun:'))).toBe(true);
+    const list = iceServers({ urls: ['turn:turn.example.org:3478'], username: 'u', credential: 'c' });
+    expect(list.at(-1)).toEqual({ urls: ['turn:turn.example.org:3478'], username: 'u', credential: 'c' });
+    expect(list.length).toBe(iceServers(null).length + 1);
+  });
 
   it('a viewer sends nothing and builders cannot use host-only commands', async () => {
     const hub = new MemoryHub();
